@@ -37,7 +37,7 @@ test('Upload validation cleans files after failed bulk transaction', () => {
     const js = read('server/server.js');
     assert.match(js, /upload\.array\('images', 12\)/);
     assert.match(js, /detectImageExtension\(file\.path\)/);
-    assert.match(js, /for \(const file of files\) deleteUploadedImage\(file\)/);
+    assert.match(js, /Promise\.all\(files\.map\(deleteUploadedImage\)\)/);
 });
 test('Brand/tag migration does not destroy historical data', () => {
     const sql = read('database/migrations/003_inventory_matrix_brand_tags.sql');

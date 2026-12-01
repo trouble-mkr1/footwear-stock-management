@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/css/customer.css">
   <link rel="stylesheet" href="/css/client-updates.css">
   <link rel="stylesheet" href="/css/customer-account.css">
+  <link rel="stylesheet" href="/css/customer-contact.css">
 </head>
 <body class="customer-page">
   <header class="customer-header">
@@ -18,6 +19,16 @@
       </div>
     </div>
   </header>
+  <dialog id="customer-contact-dialog" class="customer-contact-dialog" aria-labelledby="contact-dialog-title">
+    <div class="contact-titlebar">
+      <h2 id="contact-dialog-title">Contact Us</h2>
+      <button type="button" id="contact-close" class="outline-btn">Close</button>
+    </div>
+    <p class="muted">Visit either of our locations, or call us on any of the numbers below.</p>
+    <div id="contact-shops" class="contact-shops"></div>
+    <h3>Phone Numbers</h3>
+    <div id="contact-phones" class="contact-phone-list"></div>
+  </dialog>
   <main class="customer-layout">
     <section class="welcome-banner">
       <div>

@@ -375,11 +375,28 @@
     }
 
     async function contact() {
+        const dialog = byId("customer-contact-dialog");
+        const shopsBox = byId("contact-shops");
+        const phonesBox = byId("contact-phones");
+        shopsBox.replaceChildren();
+        phonesBox.replaceChildren();
         try {
             const result = await api("/api/customer/contact");
-            await HawaUI.alert(result.phone
-                ? `Call HAWA TRADERS: ${result.phone}`
-                : "Contact details will be added by HAWA TRADERS soon.", {title:"Contact Us"});
+            for (const shop of (result.shops || [])) {
+                const card = node("section", "contact-shop-card");
+                card.appendChild(node("h3", "", shop.name));
+                card.appendChild(node("p", "", shop.address));
+                shopsBox.appendChild(card);
+            }
+            if (!shopsBox.children.length) shopsBox.appendChild(node("p", "muted", "Shop addresses will be available soon."));
+            for (const phone of (result.phones || [])) {
+                const link = node("a", "contact-phone", phone);
+                link.href = `tel:${phone.replace(/[^+0-9]/g, "")}`;
+                link.setAttribute("aria-label", `Call ${phone}`);
+                phonesBox.appendChild(link);
+            }
+            if (!phonesBox.children.length) phonesBox.appendChild(node("p", "muted", "Phone numbers will be available soon."));
+            if (!dialog.open) dialog.showModal();
         } catch (error) { await HawaUI.alert(error.message); }
     }
 
@@ -466,6 +483,7 @@
         window.matchMedia("(max-width: 970px)").addEventListener("change", () => setCartOpen(false));
         byId("refresh-orders").addEventListener("click", loadOrders);
         byId("contact-button").addEventListener("click", contact);
+        byId("contact-close").addEventListener("click", () => byId("customer-contact-dialog").close());
         byId("customer-logout").addEventListener("click", async () => {
             try {
                 await api("/api/auth/logout", {method:"POST"});

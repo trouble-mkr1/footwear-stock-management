@@ -3,7 +3,7 @@ set -eu
 
 # Never create an apparently persistent directory on the container's
 # temporary filesystem if the real volume was not mounted.
-if [ "${NODE_ENV:-}" = "production" ]; then
+if [ "${NODE_ENV:-}" = "production" ] && [ "${IMAGE_STORAGE_MODE:-local}" != "bucket" ]; then
     if [ -z "${IMAGE_UPLOAD_DIR:-}" ]; then
         echo >&2 "ERROR: IMAGE_UPLOAD_DIR must point to the mounted persistent image directory."
         exit 1

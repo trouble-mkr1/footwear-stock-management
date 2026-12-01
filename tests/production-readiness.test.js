@@ -22,7 +22,8 @@ test("Hosted PostgreSQL supports verified TLS and a bounded connection pool", ()
 test("Image uploads can use a persistent storage directory", () => {
     const source = read("server/server.js");
     assert.match(source, /process\.env\.IMAGE_UPLOAD_DIR/);
-    assert.match(source, /Production requires an absolute IMAGE_UPLOAD_DIR/);
+    assert.match(source, /Production local image storage requires an absolute IMAGE_UPLOAD_DIR/);
+    assert.match(source, /imageStorage\.isBucket/);
     assert.match(source, /cb\(null, imageUploadDir\)/);
     assert.match(source, /express\.static\(imageUploadDir\)/);
     assert.match(source, /express\.static\(bundledImagesDir\)/);

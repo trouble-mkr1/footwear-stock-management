@@ -17,22 +17,23 @@ const app = express();
 
 const publicDir = path.join(__dirname, "../public");
 
-// A persistent mount can be configured by IMAGE_UPLOAD_DIR on the hosting provider.
-// Without it, local development continues using the existing public/images folder.
+// Local development uses public/images, whereas Railway Bucket uploads use
+// temporary files only for content verification. No persistent volume is needed
+// when IMAGE_STORAGE_MODE=bucket.
+const imageStorage = require("./image-storage");
 const bundledImagesDir = path.join(publicDir, "images");
-const imageUploadDir = process.env.IMAGE_UPLOAD_DIR
-    ? path.resolve(process.env.IMAGE_UPLOAD_DIR)
-    : bundledImagesDir;
+const imageUploadDir = imageStorage.isBucket
+    ? path.join(require("os").tmpdir(), "hawa-upload-staging")
+    : (process.env.IMAGE_UPLOAD_DIR ? path.resolve(process.env.IMAGE_UPLOAD_DIR) : bundledImagesDir);
 
-// A production mount must already exist and be writable; do not silently
-// create a directory on an ephemeral filesystem when the mount is missing.
-if (process.env.NODE_ENV === "production") {
+if (imageStorage.isBucket) {
+    fs.mkdirSync(imageUploadDir, { recursive: true, mode: 0o700 });
+} else if (process.env.NODE_ENV === "production") {
     if (!process.env.IMAGE_UPLOAD_DIR || !path.isAbsolute(process.env.IMAGE_UPLOAD_DIR)) {
-        throw new Error("Production requires an absolute IMAGE_UPLOAD_DIR on a persistent mount.");
+        throw new Error("Production local image storage requires an absolute IMAGE_UPLOAD_DIR on a persistent mount.");
     }
     fs.accessSync(imageUploadDir, fs.constants.R_OK | fs.constants.W_OK);
 } else {
-    // Preserve the existing localhost behavior; create custom local folders.
     fs.mkdirSync(imageUploadDir, { recursive: true });
 }
 
@@ -102,18 +103,9 @@ const uploadProductImage = (req, res, next) => {
                 });
             }
 
-            // Give the image a server-controlled extension.
-            const safeFilename = `${path.basename(req.file.filename)}.${extension}`;
-
-            const safePath = path.join(
-                path.dirname(req.file.path),
-                safeFilename
-            );
-
-            await fs.promises.rename(req.file.path, safePath);
-
-            req.file.filename = safeFilename;
-            req.file.path = safePath;
+            // In bucket mode store the verified file in Railway's private bucket.
+            // Otherwise keep the original local filename behavior.
+            await imageStorage.persistVerified(req.file, extension);
 
             next();
 
@@ -181,14 +173,13 @@ async function detectImageExtension(filePath) {
 }
 
 function deleteUploadedImage(file) {
-    if (file) {
-        fs.unlink(file.path, (error) => {
-            if (error) {
-                console.error("Could not delete uploaded image:", error);
-            }
-        });
-    }
+    if (!file) return Promise.resolve();
+    // A failed database write must not leave its uploaded photo behind.
+    return imageStorage.cleanupUploaded(file).catch(error => {
+        console.error("Image cleanup error:", error);
+    });
 }
+
 
 
 async function rollbackQuietly(client) {
@@ -323,8 +314,32 @@ app.use(express.json({ limit: "100kb" }));
 // Serve public assets
 app.use("/css", express.static(path.join(publicDir, "css")));
 app.use("/js", express.static(path.join(publicDir, "js")));
+// Only files with our generated bucket-prefix are retrieved from object storage.
+// Legacy local/bundled files continue through express.static below.
+app.get("/images/:filename", async (req, res, next) => {
+    const filename = req.params.filename;
+    if (!filename.startsWith("s3_")) return next();
+    if (!imageStorage.isBucket || !imageStorage.validBucketFilename(filename)) {
+        return res.status(404).end();
+    }
+    try {
+        const remote = await imageStorage.getImage(filename);
+        res.set("Content-Type", remote.ContentType || imageStorage.contentType(filename));
+        res.set("Cache-Control", "public, max-age=3600");
+        if (remote.ContentLength !== undefined) res.set("Content-Length", String(remote.ContentLength));
+        const { pipeline } = require("stream/promises");
+        await pipeline(remote.Body, res);
+    } catch (error) {
+        if (error.name === "NoSuchKey" || error.$metadata?.httpStatusCode === 404) {
+            return res.headersSent ? res.destroy() : res.status(404).end();
+        }
+        console.error("Product image fetch failed:", error.message);
+        return res.headersSent ? res.destroy() : res.status(502).end();
+    }
+});
+
 // New uploads are served from the persistent directory when one is configured.
-app.use("/images", express.static(imageUploadDir));
+if (!imageStorage.isBucket) app.use("/images", express.static(imageUploadDir));
 
 // Existing catalog images bundled with the application remain accessible.
 if (imageUploadDir !== bundledImagesDir) {
@@ -651,10 +666,38 @@ app.put("/api/customer/profile", async (req, res) => {
     }
 });
 
+
 app.get("/api/customer/contact", (req, res) => {
-    // Optional client-supplied contact number; do not invent a business phone.
-    return res.json({ phone: process.env.BUSINESS_CONTACT_PHONE || null });
+    const fallback = require("./contact-details.json");
+
+    const shops = [1, 2].map(i => ({
+        name: String(
+            process.env[`CONTACT_SHOP_${i}_NAME`] ||
+            fallback.shops?.[i - 1]?.name || ""
+        ).trim().slice(0, 100),
+
+        address: String(
+            process.env[`CONTACT_SHOP_${i}_ADDRESS`] ||
+            fallback.shops?.[i - 1]?.address || ""
+        ).trim().slice(0, 800)
+    })).filter(shop => shop.name && shop.address);
+
+    const envPhones = [1, 2, 3, 4]
+        .map(i => process.env[`CONTACT_PHONE_${i}`])
+        .filter(Boolean);
+
+    const sourcePhones = envPhones.length
+        ? envPhones
+        : (fallback.phones || []);
+
+    const phones = [...new Set(sourcePhones
+        .map(phone => String(phone).trim())
+        .filter(phone => /^\+?[0-9()\s-]{10,25}$/.test(phone))
+    )].slice(0, 10);
+
+    res.json({ shops, phones });
 });
+
 
 app.get("/api/customer/products", async (req, res) => {
     try {
@@ -932,10 +975,7 @@ const bulkInventoryUpload = (req, res, next) => {
                     for (const item of req.files) deleteUploadedImage(item);
                     return res.status(400).json({ error: 'Only genuine JPG, PNG or WEBP images are accepted.' });
                 }
-                const newPath = `${file.path}.${extension}`;
-                await fs.promises.rename(file.path, newPath);
-                file.path = newPath;
-                file.filename = path.basename(newPath);
+                await imageStorage.persistVerified(file, extension);
             }
             next();
         } catch (e) {
@@ -1081,7 +1121,7 @@ app.post('/api/inventory/bulk', bulkInventoryUpload, async (req, res) => {
         if (client) client.release();
         if (!res.statusCode || res.statusCode >= 400) {
             // Async cleanup for failed submissions. No database image references were committed.
-            for (const file of files) deleteUploadedImage(file);
+            await Promise.all(files.map(deleteUploadedImage));
         }
     }
 });
@@ -1190,8 +1230,15 @@ app.delete("/api/products/:artNumber", async (req, res) => {
             // Never delete files from the checked-in public/images folder during
             // a demo that uses an isolated IMAGE_UPLOAD_DIR. Production bundles
             // are immutable; old bundled assets can be removed from source later.
-            try { await fs.promises.unlink(path.join(imageUploadDir, filename)); }
-            catch (error) { if (error.code !== "ENOENT") console.error("Image cleanup error:", error); }
+            try {
+                if (imageStorage.validBucketFilename(filename)) {
+                    if (imageStorage.isBucket) await imageStorage.removeImage(filename);
+                } else {
+                    await fs.promises.unlink(path.join(imageUploadDir, filename));
+                }
+            } catch (error) {
+                if (error.code !== "ENOENT") console.error("Image cleanup error:", error);
+            }
         } catch (error) { console.error("Image reference check error:", error); }
     }
     return res.json({ message: `Product ${art} and its live stock, colours and images were deleted. Existing invoices are preserved.` });

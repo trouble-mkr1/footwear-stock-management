@@ -1,0 +1,17 @@
+/* Compact Contact Us dialog. Both shops share the same phone list. */
+.customer-contact-dialog { box-sizing:border-box; width:min(580px,calc(100% - 24px));
+  max-height:calc(100dvh - 24px); overflow-y:auto; padding:22px;
+  border:1px solid #c6dafa; border-radius:18px; background:#fff;
+  color:#15345a; box-shadow:0 20px 70px rgba(11,38,81,.25); }
+.customer-contact-dialog::backdrop { background:rgba(9,29,62,.58); }
+.contact-titlebar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.contact-titlebar h2 { margin:0; }
+.contact-shops { display:grid; gap:12px; margin:18px 0; }
+.contact-shop-card { padding:14px; border:1px solid #d8e3f5; border-radius:12px; background:#f7faff; }
+.contact-shop-card h3 { margin:0 0 6px; color:#064aa2; }
+.contact-shop-card p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.5; }
+.contact-phone-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.contact-phone { display:block; text-align:center; padding:12px 8px; border:1px solid #bcd5f8;
+  border-radius:10px; color:#075cd3; background:#f2f7ff; text-decoration:none; font-weight:700; overflow-wrap:anywhere; }
+.contact-phone:hover,.contact-phone:focus-visible { background:#dfeeff; }
+@media(max-width:420px){ .customer-contact-dialog{padding:16px;} .contact-phone-list{grid-template-columns:1fr;} }
