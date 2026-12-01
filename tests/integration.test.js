@@ -76,6 +76,7 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
     const otherPhone = String(crypto.randomInt(1000000000, 9999999999));
     let customerId;
     let otherCustomerId;
+    let fixtureAdminId;
     const shopName = `${company} customer shop`;
     let base;
     let output = "";
@@ -129,6 +130,10 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
         const adminUser = "integration_admin";
         const adminPassword = `Test-${crypto.randomBytes(16).toString("hex")}`;
         const hash = await bcrypt.hash(adminPassword, 10);
+        const adminFixture = await pool.query(
+            `INSERT INTO admin_users (username,display_name,password_hash,role)
+             VALUES ($1,$2,$3,'staff') RETURNING id`, [adminUser,"Integration Test",hash]);
+        fixtureAdminId = adminFixture.rows[0].id;
         child = spawn(process.execPath, [path.join(root, "server/server.js")], {
             cwd: root,
             env: {
@@ -137,7 +142,7 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
                 ADMIN_USERNAME: adminUser,
                 ADMIN_PASSWORD_HASH: hash,
                 SESSION_SECRET: crypto.randomBytes(32).toString("hex"),
-                NODE_ENV: "test", PORT: String(port), IMAGE_UPLOAD_DIR: tempImageDir
+                NODE_ENV: "test", PORT: String(port), IMAGE_UPLOAD_DIR: tempImageDir, CUSTOMER_SIGNUP_ENABLED: "true"
             },
             stdio: ["ignore", "pipe", "pipe"]
         });
@@ -171,6 +176,13 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             cookie = result.headers.get("set-cookie")?.split(";")[0];
             assert.ok(cookie?.startsWith("footwear.sid="), "Session cookie not returned");
             assert.equal((await api("GET", "/api/auth/session")).body.authenticated, true);
+        });
+        await t.test("Staff cannot manage accounts or read owner activity", async () => {
+            assert.equal((await api("GET", "/api/admin/staff")).status, 403);
+            assert.equal((await api("GET", "/api/admin/activity")).status, 403);
+            assert.equal((await api("POST", "/api/admin/staff", {
+                username:"attempted_admin",display_name:"Forbidden",password:"LongPassword123"
+            })).status,403);
         });
         async function bulk(mode, data, numberOfImages = 0) {
             const form = new FormData();
@@ -701,6 +713,11 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
         throw err;
     } finally {
         if (child && child.exitCode === null) child.kill();
+        if (fixtureAdminId) {
+            try { await pool.query("DELETE FROM admin_users WHERE id=$1",[fixtureAdminId]); }
+            catch(e) { console.error("Admin fixture cleanup failed:",e.message); }
+        }
+
         // Clean up ONLY our isolated fixture, even after a failed assertion.
         // Test order IDs are located using their unique company name.
         try {

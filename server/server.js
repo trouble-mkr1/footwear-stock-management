@@ -7,10 +7,12 @@ const path = require("path");
 const fs = require("fs");
 const { buildInvoicePdf } = require("./invoice-pdf");
 const { getSalesAnalytics } = require("./analytics");
+const createStaffAuth = require("./staff-auth");
 
 const session = require("express-session");
 const PgSession = require("connect-pg-simple")(session);
 const bcrypt = require("bcryptjs");
+const staffAuth = createStaffAuth({ pool, bcrypt });
 const { rateLimit } = require("express-rate-limit");
 
 const app = express();
@@ -41,8 +43,10 @@ if (!process.env.SESSION_SECRET) {
     throw new Error("SESSION_SECRET is missing from .env");
 }
 
-if (!process.env.ADMIN_USERNAME || !process.env.ADMIN_PASSWORD_HASH) {
-    throw new Error("Admin credentials are missing from .env");
+// Bootstrap credentials are optional after the owner has been created in admin_users.
+// If provided, BOTH values must be present; they never remain a secondary login.
+if (Boolean(process.env.ADMIN_USERNAME) !== Boolean(process.env.ADMIN_PASSWORD_HASH)) {
+    throw new Error("Set both ADMIN_USERNAME and ADMIN_PASSWORD_HASH, or neither.");
 }
 
 if (process.env.NODE_ENV === "production") {
@@ -385,10 +389,9 @@ app.use(session({
 }));
 
 
-function requireAdmin(req, res, next) {
-    if (req.session?.isAdmin === true && req.session?.role !== "customer") return next();
-    return res.status(401).json({ error: "Authentication required. Please log in." });
-}
+// Always re-check account status and auth_version from the database.
+// Disabling/resetting staff revokes their old sessions on every device.
+const requireAdmin = staffAuth.confirmSession;
 
 function requireCustomer(req, res, next) {
     if (req.session?.role === "customer" && Number.isSafeInteger(req.session.customerId)) return next();
@@ -435,6 +438,9 @@ function startLoginSession(req, res, identity) {
         if (identity.role === "admin") {
             req.session.isAdmin = true; // Preserve the existing admin middleware.
             req.session.adminUsername = identity.username;
+            req.session.adminId = Number(identity.id);
+            req.session.adminVersion = Number(identity.authVersion);
+            req.session.adminRole = identity.adminRole;
         } else {
             req.session.isAdmin = false;
             req.session.customerId = identity.customerId;
@@ -461,6 +467,7 @@ app.get("/api/auth/session", (req, res) => {
         authenticated: admin || customer,
         role: admin ? "admin" : customer ? "customer" : null,
         username: admin ? req.session.adminUsername || null : null,
+        adminRole: admin ? req.session.adminRole || null : null,
         name: customer ? req.session.customerName || null : null
     });
 });
@@ -473,10 +480,13 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
         return res.status(400).json({ error: "Enter your username / phone number and password." });
     }
     try {
-        if (username === process.env.ADMIN_USERNAME) {
-            const matches = await bcrypt.compare(password, process.env.ADMIN_PASSWORD_HASH);
-            if (!matches) return res.status(401).json({ error: "Invalid login credentials." });
-            return startLoginSession(req, res, { role: "admin", username });
+        const admin = await staffAuth.authenticate(username, password);
+        if (admin) {
+            return startLoginSession(req, res, {
+                role: "admin", username: admin.username,
+                id: Number(admin.id), authVersion: Number(admin.auth_version),
+                adminRole: admin.role
+            });
         }
         const phone = normalizePhone(username);
         if (!phone) return res.status(401).json({ error: "Invalid login credentials." });
@@ -499,6 +509,8 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
 
 // Signup is for customers; role cannot be selected in the request.
 app.post("/api/auth/signup", signupLimiter, async (req, res) => {
+    if (process.env.CUSTOMER_SIGNUP_ENABLED === "false")
+        return res.status(403).json({ error: "Customer registration will be available soon." });
     const name = cleanText(req.body?.name, 100);
     const shopName = cleanText(req.body?.shop_name, 100);
     const address = cleanText(req.body?.address, 1000);
@@ -561,9 +573,8 @@ app.post("/api/auth/logout", (req, res) => {
 // Main page: show login or admin dashboard
 app.get("/", (req, res) => {
     res.set("Cache-Control", "no-store");
-    
     if (req.session?.isAdmin && req.session?.role !== "customer") {
-        return res.sendFile(path.join(publicDir, "index.html"));
+        return requireAdmin(req, res, () => res.sendFile(path.join(publicDir, "index.html")));
     }
     if (req.session?.role === "customer") return res.redirect("/customer");
     return res.sendFile(path.join(publicDir, "login.html"));
@@ -595,6 +606,7 @@ app.get("/billing.html", (req, res) => {
 // Serve customer-specific pages only to the appropriate role.
 app.get("/signup", (req, res) => {
     res.set("Cache-Control", "no-store");
+    if (process.env.CUSTOMER_SIGNUP_ENABLED === "false") return res.redirect("/");
     if (req.session?.isAdmin || req.session?.role === "customer") return res.redirect("/");
     return res.sendFile(path.join(publicDir, "signup.html"));
 });
@@ -945,6 +957,8 @@ app.post("/api/customer/orders", async (req, res) => {
 
 // All API routes below this point require admin authentication
 app.use("/api", requireAdmin);
+app.use("/api", staffAuth.auditMiddleware);
+staffAuth.registerRoutes(app);
 
 // Aggregate reports belong to the admin only. Completed means delivered.
 app.get("/api/analytics", async (req, res) => {

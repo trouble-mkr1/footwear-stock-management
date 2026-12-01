@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/css/analytics.css">
     <link rel="stylesheet" href="/css/product-edit.css">
     <link rel="stylesheet" href="/css/client-updates.css">
+    <link rel="stylesheet" href="/css/staff-admin.css">
 </head>
 
 <body>
@@ -20,7 +21,8 @@
     <header class="topbar">
         <h1>HAWA TRADERS</h1>
 
-        <button
+        <button type="button" id="my-password-button" class="logout-button" style="margin-left:auto">CHANGE PASSWORD</button>
+    <button
             type = "button"
             id = "logout-button"
             class = "logout-button"
@@ -28,6 +30,14 @@
             LOG OUT
         </button>
     </header>
+<dialog id="admin-password-dialog" aria-label="Change admin password">
+ <form id="admin-password-form">
+  <h3>Change Password</h3>
+  <label for="staff-current-password">Current password</label><input id="staff-current-password" type="password" required autocomplete="current-password">
+  <label for="staff-own-password">New password (10+ characters)</label><input id="staff-own-password" type="password" minlength="10" maxlength="128" required autocomplete="new-password">
+  <div class="staff-actions"><button type="submit">Change password</button><button type="button" id="admin-password-cancel">Cancel</button></div>
+ </form>
+</dialog>
 
     <div class="app-container">
 
@@ -54,6 +64,7 @@
     </button>
 
     <button type="button" class="nav-button" id="customers-button">CUSTOMERS</button>
+    <button type="button" class="nav-button hidden" id="staff-button">STAFF & ACTIVITY</button>
 
 </aside>
 
@@ -385,6 +396,32 @@
     </form>
 </section>
 
+            <!--OWNER-ONLY STAFF AND ACTIVITY PAGE-->
+            <section id="staff-page" class="hidden" aria-label="Staff and activity">
+                <h2>Staff & Activity</h2>
+                <p class="staff-help">Only the business owner can create, disable or reset staff accounts.</p>
+                <p id="staff-feedback" role="status"></p>
+                <div class="staff-layout">
+                    <div>
+                        <div class="staff-panel">
+                            <h3>Create Staff Login</h3>
+                            <form id="staff-create-form">
+                                <label for="staff-new-name">Staff name</label>
+                                <input id="staff-new-name" name="display_name" maxlength="100" required autocomplete="off">
+                                <label for="staff-new-username">Username</label>
+                                <input id="staff-new-username" name="username" maxlength="40" pattern="[A-Za-z][A-Za-z0-9._-]{2,39}" required autocomplete="off">
+                                <label for="staff-new-password">Initial password</label>
+                                <input id="staff-new-password" type="password" name="password" minlength="10" maxlength="128" required autocomplete="new-password">
+                                <p class="staff-help">Use a unique password of at least 10 characters. Share it privately.</p>
+                                <button type="submit">Create Staff</button>
+                            </form>
+                        </div>
+                        <div class="staff-panel"><h3>Admin Accounts</h3><button type="button" id="staff-refresh">Refresh</button><div id="staff-list"></div></div>
+                    </div>
+                    <div class="staff-panel"><h3>Recent Activity</h3><p class="staff-help">Successful admin changes. Older events made before this feature are not recorded.</p><div id="staff-activity-list"></div></div>
+                </div>
+            </section>
+
             <!--ORDER-DETAILS PAGE-->
             <div id="order-details-page" class="hidden">
                 <div class="page-header">
@@ -410,6 +447,7 @@
     <script src="/js/analytics.js"></script>
     <script src="/js/customers-admin.js"></script>
     <script src="/js/admin-deeplink.js"></script>
+    <script src="/js/staff-admin.js"></script>
 
 </body>
 

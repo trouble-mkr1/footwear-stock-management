@@ -1,0 +1,26 @@
+#staff-page { max-width: 1120px; }
+.staff-layout { display:grid;grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.5fr); gap:16px; align-items:start; }
+.staff-panel {background:#fff;border:1px solid #dae4f1;border-radius:16px;padding:18px;box-shadow:0 2px 12px rgba(16,43,87,.04);margin-top:12px;}
+.staff-panel h3 {margin:0 0 12px;color:#103767}
+.staff-panel label {display:block;color:#304966;font-weight:600;margin:12px 0 5px}
+.staff-panel input {width:100%;box-sizing:border-box;min-height:44px;border:1px solid #c7d7eb;border-radius:8px;padding:10px;font:inherit;background:#fff;color:#183154}
+.staff-panel button {min-height:42px;border:0;border-radius:8px;padding:8px 14px;background:#0756bf;color:#fff;font-weight:600;cursor:pointer}
+.staff-panel button:disabled {opacity:.45;cursor:not-allowed}
+.staff-help,.staff-muted {color:#526c8e;font-size:.9rem}
+.staff-row {padding:12px 0;border-bottom:1px solid #e4eaf3;display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.staff-row:last-child {border-bottom:0}
+.staff-actions {display:flex;gap:8px;flex-wrap:wrap}
+.staff-actions button {background:#e9f1ff;color:#074d9e;border:1px solid #b7d1ff}
+.staff-actions button.staff-danger {background:#fff1f1;color:#a62424;border-color:#f6b8b8}
+.staff-log {padding:9px 0;border-bottom:1px solid #e4eaf3;word-break:break-word}
+#staff-feedback {margin:10px 0;min-height:1.2em}
+@media (max-width:780px) {.staff-layout {grid-template-columns:1fr}.staff-panel {padding:14px}.staff-row {align-items:start}}
+.staff-reset-form {display:flex;flex:1 1 100%;flex-wrap:wrap;gap:7px;margin-top:8px;}
+.staff-reset-form input {max-width:330px;flex:1 1 180px;}
+#admin-password-dialog {width:min(420px, calc(100vw - 30px));border:1px solid #b7ccef;border-radius:14px;padding:22px;background:white;color:#14345a;box-shadow:0 14px 55px #102a4866;}
+#admin-password-dialog::backdrop {background:rgba(0,0,0,.52)}
+#admin-password-dialog label {display:block;margin:12px 0 5px}
+#admin-password-dialog input {width:100%;min-height:43px;padding:10px;border-radius:8px;border:1px solid #b7ccef;box-sizing:border-box}
+#admin-password-dialog button {margin-top:13px;padding:10px 12px;border-radius:8px;border:1px solid #adc6ec;background:#eaf2ff;color:#134b8a;cursor:pointer}
+#my-password-button {margin-left:auto;margin-right:10px}
+@media(max-width:540px) {#my-password-button {font-size:11px;padding:8px;margin-right:5px} .staff-row {display:block} .staff-actions {margin-top:7px}}

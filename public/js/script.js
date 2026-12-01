@@ -449,6 +449,7 @@ function hideAllMainSections() {
     productDetails.classList.add("hidden");
     document.getElementById("admin-brand-filters").classList.add("hidden");
     document.getElementById("customers-page").classList.add("hidden");
+    document.getElementById("staff-page").classList.add("hidden");
     inventoryMatrixPage.classList.add("hidden");
     document.getElementById("orders-page").classList.add("hidden");
     document.getElementById("add-order-form").classList.add("hidden");
