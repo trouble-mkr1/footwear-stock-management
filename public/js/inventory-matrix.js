@@ -43,7 +43,14 @@
         const imageFields = `
             <div class="matrix-image-fields">
                 <label>Photo for this colour
-                    <input class="matrix-image" type="file" accept="image/jpeg,image/png,image/webp" required>
+                    // <input class="matrix-image" type="file" accept="image/jpeg,image/png,image/webp" required>
+
+                    <input class="matrix-image"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        capture="environment"
+                        required>
+
                 </label>
                 <img class="matrix-preview hidden" alt="Selected colour photo preview">
             </div>`;
