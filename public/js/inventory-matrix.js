@@ -14,6 +14,8 @@
     let mode = 'product';
     let tags = [];
     let busy = false;
+    const chosenImages = new WeakMap();
+    const processingImages = new WeakMap();
 
     function addSize(card, size = '', quantity = '') {
         if (card.querySelectorAll('.matrix-size-row').length >= 25) {
@@ -42,16 +44,14 @@
         const colourNumber = colours.children.length + 1;
         const imageFields = `
             <div class="matrix-image-fields">
-                <label>Photo for this colour
-                    // <input class="matrix-image" type="file" accept="image/jpeg,image/png,image/webp" required>
-
-                    <input class="matrix-image"
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        capture="environment"
-                        required>
-
-                </label>
+                <p>Photo for this colour</p>
+                <div class="matrix-photo-options">
+                    <button type="button" class="matrix-camera-button secondary-action">Take Photo</button>
+                    <button type="button" class="matrix-gallery-button secondary-action">Choose from Gallery</button>
+                </div>
+                <input class="matrix-image matrix-gallery-input" type="file" accept="image/*" hidden>
+                <input class="matrix-image matrix-camera-input" type="file" accept="image/*" capture="environment" hidden>
+                <p class="matrix-photo-status" aria-live="polite"></p>
                 <img class="matrix-preview hidden" alt="Selected colour photo preview">
             </div>`;
         card.innerHTML = `
@@ -116,7 +116,6 @@
     function updateColourCard(card) {
         const status = card.querySelector('.matrix-colour-status');
         const imageFields = card.querySelector('.matrix-image-fields');
-        const imageInput = card.querySelector('.matrix-image');
         const name = card.querySelector('.matrix-colour-name').value.trim().toLowerCase();
         const product = selectedProduct();
         const existing = mode === 'stock' && product?.variants?.find(
@@ -124,10 +123,12 @@
         const hasNewColour = mode !== 'stock' || (Boolean(product) && Boolean(name) && !existing);
         const shouldShowImage = mode === 'product' || mode === 'colour' || hasNewColour;
         imageFields.classList.toggle('hidden', !shouldShowImage);
-        imageInput.required = shouldShowImage;
         card.dataset.newColour = mode === 'stock' && hasNewColour ? 'true' : 'false';
-        if (!shouldShowImage && imageInput.files.length) {
-            imageInput.value = '';
+        if (!shouldShowImage) {
+            chosenImages.delete(card);
+            processingImages.delete(card);
+            card.querySelectorAll('.matrix-image').forEach(input => input.value = '');
+            card.querySelector('.matrix-photo-status').textContent = '';
             const preview = card.querySelector('.matrix-preview');
             preview.classList.add('hidden');
             preview.removeAttribute('src');
@@ -206,6 +207,11 @@
         const button = e.target.closest('button');
         if (!button) return;
         const card = button.closest('.matrix-colour-card');
+        if (button.matches('.matrix-camera-button,.matrix-gallery-button')) {
+            const input = card.querySelector(button.classList.contains('matrix-camera-button') ? '.matrix-camera-input' : '.matrix-gallery-input');
+            input.value = '';
+            input.click();
+        }
         if (button.classList.contains('matrix-add-size')) addSize(card);
         if (button.classList.contains('matrix-remove-size')) button.closest('.matrix-size-row').remove();
         if (button.classList.contains('matrix-remove-colour')) { card.remove(); updateColourHeadings(); }
@@ -217,17 +223,54 @@
             else card.querySelectorAll('.matrix-size-row').forEach(updateCurrentStock);
         }
     });
-    colours.addEventListener('change', e => {
+    // Resize oversized photos and convert browser-decodable formats to JPEG.
+    async function preparePhoto(file) {
+        const supported = ['image/jpeg','image/png','image/webp'].includes(file.type);
+        if (supported && file.size <= 5*1024*1024) return file;
+        if (file.size > 30*1024*1024) throw Error('Choose a photo smaller than 30 MB.');
+        const url = URL.createObjectURL(file);
+        try {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            const ratio = Math.min(1, 1800 / Math.max(image.naturalWidth,image.naturalHeight));
+            canvas.width = Math.max(1,Math.round(image.naturalWidth*ratio));
+            canvas.height = Math.max(1,Math.round(image.naturalHeight*ratio));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw Error('Unable to resize this photo.');
+            ctx.fillStyle = '#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.drawImage(image,0,0,canvas.width,canvas.height);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',0.82));
+            if (!blob || blob.size > 5*1024*1024) throw Error('Choose a smaller photo.');
+            return new File([blob], 'product-photo.jpg', {type:'image/jpeg'});
+        } finally { URL.revokeObjectURL(url); }
+    }
+    colours.addEventListener('change', async e => {
         if (!e.target.matches('.matrix-image')) return;
         const file = e.target.files[0];
-        const preview = e.target.closest('.matrix-colour-card').querySelector('.matrix-preview');
-        if (!file) { preview.classList.add('hidden'); preview.removeAttribute('src'); return; }
-        if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 5*1024*1024) {
-            e.target.value = ''; HawaUI.alert('Use a JPG, PNG or WEBP image smaller than 5 MB.'); return;
+        if (!file) return; // cancellation keeps the previous selection
+        const card = e.target.closest('.matrix-colour-card');
+        const preview = card.querySelector('.matrix-preview');
+        const status = card.querySelector('.matrix-photo-status');
+        const token = {};
+        processingImages.set(card,token);
+        status.textContent = 'Preparing photo...';
+        try {
+            const prepared = await preparePhoto(file);
+            if (processingImages.get(card) !== token || !card.isConnected) return;
+            chosenImages.set(card,prepared);
+            const url = URL.createObjectURL(prepared);
+            preview.onload = preview.onerror = () => URL.revokeObjectURL(url);
+            preview.src = url; preview.classList.remove('hidden');
+            status.textContent = 'Photo selected — ' + prepared.name;
+        } catch (error) {
+            if (processingImages.get(card) !== token) return;
+            status.textContent = chosenImages.has(card) ? 'Previous photo retained.' : 'No photo selected.';
+            HawaUI.alert('Unable to prepare this photo. Use a JPG, PNG or WEBP image.');
+        } finally {
+            if (processingImages.get(card) === token) processingImages.delete(card);
         }
-        const url = URL.createObjectURL(file);
-        preview.onload = () => URL.revokeObjectURL(url);
-        preview.src = url; preview.classList.remove('hidden');
     });
 
     function getPayload() {
@@ -271,7 +314,8 @@
                 variant => variant.colour.trim().toLowerCase() === colour.toLowerCase());
             const newColour = mode === 'stock' && !existing;
             if (mode !== 'stock' || newColour) {
-                const file = card.querySelector('.matrix-image').files[0];
+                if (processingImages.has(card)) throw Error('Photo is still being prepared. Please try again once selected.');
+                const file = chosenImages.get(card);
                 if (!file) throw Error(`Choose an image for the new colour ${colour}.`);
                 files.push(file);
             }

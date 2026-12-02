@@ -35,6 +35,7 @@
   <h3>Change Password</h3>
   <label for="staff-current-password">Current password</label><input id="staff-current-password" type="password" required autocomplete="current-password">
   <label for="staff-own-password">New password (10+ characters)</label><input id="staff-own-password" type="password" minlength="10" maxlength="128" required autocomplete="new-password">
+  <label for="staff-own-password-confirm">Confirm new password</label><input id="staff-own-password-confirm" type="password" minlength="10" maxlength="128" required autocomplete="new-password">
   <div class="staff-actions"><button type="submit">Change password</button><button type="button" id="admin-password-cancel">Cancel</button></div>
  </form>
 </dialog>
@@ -210,7 +211,7 @@
                 <div class="details-heading-row">
                     <h2 id="details-art-number"></h2>
                     <div class="product-details-actions">
-                      <button type="button" id="edit-product-button" class="secondary-action">Edit Product Details</button>
+                      <button type="button" id="edit-product-button" class="secondary-action">Edit Product & Stock</button>
                       <button type="button" id="delete-product-button" class="delete-product-button">Delete Product</button>
                     </div>
                 </div>
@@ -237,7 +238,7 @@
             <!-- Editing changes metadata only; art number and stock are unchanged. -->
             <section id="edit-product-page" class="hidden" aria-labelledby="edit-product-heading">
                 <div class="page-header edit-product-heading">
-                    <h2 id="edit-product-heading">Edit Product Details</h2>
+                    <h2 id="edit-product-heading">Edit Product & Stock</h2>
                     <button type="button" id="edit-product-back" class="secondary-action">← Back</button>
                 </div>
                 <form id="edit-product-form" novalidate>
@@ -262,6 +263,10 @@
                     </div>
                     <div id="edit-product-tags" class="matrix-tags" aria-live="polite"></div>
                     <p class="matrix-muted">Add up to 20 unique tags. Click × to remove a tag.</p>
+                    <section id="edit-inventory" aria-label="Edit available stock">
+                        <h3>Available Stock</h3>
+                        <div id="edit-inventory-rows"></div>
+                    </section>
                     <div class="edit-product-actions">
                         <button type="button" id="edit-product-cancel" class="secondary-action">Cancel</button>
                         <button type="submit" id="edit-product-save">Save Changes</button>

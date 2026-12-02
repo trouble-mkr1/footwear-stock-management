@@ -21,7 +21,7 @@ test("Customer bestseller is derived from completed order quantities and keeps o
  assert.match(read("public/js/customer.js"),/Top Seller/);
  assert.match(read("public/js/customer.js"),/Trending · 30 days/);
 });
-test("Product editor cannot change art numbers, photos or stock",()=>{
+test("Product metadata endpoint cannot change art numbers, photos or stock",()=>{
  const code=read("server/server.js");
  const route=code.slice(code.indexOf('app.put("/api/products/:artNumber/details"'),code.indexOf('app.get("/api/products"'));
  assert.match(route,/UPDATE products SET brand=\$1, price=\$2, mrp=\$3/);

@@ -33,7 +33,7 @@ test("Product deletion is transactional, blocked for pending orders, and preserv
     assert.doesNotMatch(route, /DELETE FROM order_items|DELETE FROM orders/);
     assert.match(read("public/js/product-edit.js"), /HawaUI\.confirm/);
     assert.match(read("public/js/product-edit.js"), /destructive:\s*true/);
-    assert.match(read("server/analytics.js"), /LEFT JOIN deleted_products/);
+    assert.match(read("server/analytics.js"), /oi\.brand_snapshot/);
 });
 test("Customer signup accepts an optional validated GSTIN and directory never returns password hashes", () => {
     const server = read("server/server.js");
@@ -53,4 +53,54 @@ test("Migration is additive and archives deleted product identifiers", () => {
     assert.match(sql, /ADD COLUMN IF NOT EXISTS gst_number/);
     assert.match(sql, /CREATE TABLE IF NOT EXISTS deleted_products/);
     assert.doesNotMatch(sql, /DROP TABLE|DELETE FROM customers|DELETE FROM orders/);
+});
+
+test("Reused articles preserve historical brand and generation", () => {
+    const sql = read("database/migrations/007_article_reuse_history.sql");
+    const server = read("server/server.js");
+    assert.match(sql,/CREATE TRIGGER order_article_snapshot BEFORE INSERT ON order_items/);
+    assert.match(sql,/WHERE oi.product_generation_id IS NULL/);
+    assert.doesNotMatch(server,/const retired = await client.query/);
+    assert.match(server,/ON CONFLICT \(art_number\) DO UPDATE SET brand=EXCLUDED.brand/);
+    assert.match(server,/p.generation_id=oi.product_generation_id/);
+    assert.match(server,/previousPrice\?\.brand_snapshot/);
+    assert.match(read("server/analytics.js"),/GROUP BY oi.art_number, oi.product_generation_id, oi.brand_snapshot/);
+});
+test("Inventory correction is admin-only, transactional and rejects stale or pending stock deletions",()=>{
+    const server=read("server/server.js");
+    const start=server.indexOf('app.patch("/api/products/:artNumber/inventory"');
+    const end=server.indexOf('// Admin-only customer directory',start);
+    assert.ok(start>server.indexOf('app.use("/api", requireAdmin)'));
+    const route=server.slice(start,end);
+    for (const token of ["BEGIN","FOR UPDATE","COMMIT","expected_quantity","expected_stock","pending","UPDATE stock SET quantity","DELETE FROM stock","DELETE FROM product_variant"]) assert.ok(route.includes(token),token);
+    assert.doesNotMatch(route,/DELETE FROM order_items|DELETE FROM orders/);
+    assert.match(read("server/staff-auth.js"),/inventory.correct/);
+});
+test("Camera and gallery use two direct photo controls; staff billing navigation stays owner-only",()=>{
+    const matrix=read("public/js/inventory-matrix.js");
+    assert.doesNotMatch(matrix,/matrix-photo-button/);
+    assert.match(matrix,/class="matrix-camera-button/);
+    assert.match(matrix,/class="matrix-gallery-button/);
+    assert.match(matrix,/capture="environment" hidden/);
+    assert.match(matrix,/chosenImages.get\(card\)/);
+    assert.match(matrix,/processingImages.has\(card\)/);
+    assert.match(read("public/billing.html"),/id="billing-staff-button"/);
+    assert.match(read("public/js/billing-staff.js"),/session.adminRole === "owner"/);
+    assert.match(read("public/js/staff-admin.js"),/get\("page"\) === "staff"/);
+});
+test("Inventory announcements are additive, time-limited and private to customer catalogue", () => {
+    const sql = read("database/migrations/008_customer_inventory_updates.sql");
+    assert.match(sql,/ADD COLUMN IF NOT EXISTS announced_new_at timestamptz;/);
+    assert.match(sql,/ALTER COLUMN announced_new_at SET DEFAULT now\(\)/);
+    assert.doesNotMatch(sql,/UPDATE products|DROP TABLE|DELETE FROM/i);
+    const server = read("server/server.js");
+    assert.ok(server.indexOf('app.use("/api/customer", requireCustomer)') < server.indexOf('app.get("/api/customer/products"'));
+    assert.match(server,/announced_new_at > NOW\(\) - INTERVAL '72 hours'/);
+    assert.match(server,/announced_stock_at > NOW\(\) - INTERVAL '72 hours'/);
+    const bulk = server.slice(server.indexOf("app.post('/api/inventory/bulk'"),server.indexOf('app.put("/api/products/:artNumber/details"'));
+    assert.match(bulk,/if \(mode !== 'product' && hasPositiveStock\) await markStockAnnouncement\(client, art\);\s*await client.query\('COMMIT'\)/);
+    const correction=server.slice(server.indexOf('app.patch("/api/products/:artNumber/inventory"'),server.indexOf('app.get("/api/admin/customers"'));
+    assert.doesNotMatch(correction,/markStockAnnouncement/);
+    assert.match(read("public/customer.html"),/id="inventory-updates"[^>]*hidden/);
+    assert.match(read("public/js/customer.js"),/72 \* 60 \* 60 \* 1000/);
 });

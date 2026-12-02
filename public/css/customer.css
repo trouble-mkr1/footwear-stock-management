@@ -65,3 +65,13 @@
 .customer-sales-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0 8px}
 .customer-sales-badges .customer-popular-badge{margin:0}
 .customer-trending-badge{background:#fff3dd;border-color:#f2cc88;color:#824d07}
+
+/* Customer inventory announcements: compact, non-blocking and mobile friendly. */
+.inventory-updates[hidden]{display:none!important}
+.inventory-updates{background:#eef6ff;border:1px solid #c6dbf2;border-radius:12px;padding:14px 16px;margin:0 0 16px;color:#183f69}
+.inventory-updates h3{font-size:16px;margin:0 0 8px}
+.inventory-update-group + .inventory-update-group{margin-top:10px}
+.inventory-update-group summary{cursor:pointer;font-weight:600;line-height:1.5}
+.inventory-update-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;max-height:152px;overflow:auto}
+.inventory-update-link{background:#fff;border:1px solid #b8d2f2;border-radius:8px;color:#1556a2;padding:8px 12px;min-height:40px;font:inherit;font-size:14px;cursor:pointer;overflow-wrap:anywhere;max-width:100%}
+.inventory-update-link:focus-visible{outline:2px solid #1764c7;outline-offset:2px}

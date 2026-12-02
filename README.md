@@ -201,3 +201,10 @@ articles with at least three delivered orders. It never sends stock counts,
 shop identities, or order counts to the customer's browser. This is an
 all-time popularity label, not a claim about recent trends or percentage of
 shops ordering. True dated trend badges need sufficient real delivery history.
+
+## Article reuse and inventory corrections (migration 007)
+
+Back up production and test on a separate database. Apply `database/migrations/007_article_reuse_history.sql` after migrations 001–006 and **before** deploying this code. Existing order prices are unchanged. Legacy brands are backfilled from available catalogue/archive information, not reconstructed from original sales records. Historical deleted articles use generation 0. New generations receive distinct identifiers; archived articles can be reused and deleted again. The stock editor saves each confirmed correction immediately; metadata Save Changes is separate. Pending-order sizes/colours cannot be deleted. The last size/colour must be removed using Delete Colour/Delete Product respectively.
+
+## Customer inventory updates (migration 008)
+Apply 007 then 008 before deploying. Existing products are not marked as newly added. New products and positive stock additions are advertised for 72 hours; repeated stock additions renew the stock notice. New arrivals take precedence over stock notices. Stock corrections, deletions and order cancellations are not advertised. Customers see article numbers, not inventory quantities. Updates appear when the customer catalogue loads; open tabs expire old notices without a reload. Local development uses the current `footwear_inventory_test` database; the obsolete `footwear_inventory_new` database should not be migrated for this release.

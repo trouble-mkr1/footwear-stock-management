@@ -81,6 +81,7 @@ module.exports = function createStaffAuth({ pool, bcrypt }) {
         if (path === "/api/inventory/bulk") return ["inventory.bulk_update", "inventory", null];
         if (path === "/api/stock") return ["stock.add", "stock", null];
         if (path === "/api/products") return ["product.create", "product", null];
+        if ((match = path.match(/^\/api\/products\/([^/]+)\/inventory$/)) && method === "PATCH") return ["inventory.correct", "product", decodeURIComponent(match[1])];
         if ((match = path.match(/^\/api\/products\/([^/]+)\/details$/)) && method === "PUT") return ["product.edit", "product", decodeURIComponent(match[1])];
         if ((match = path.match(/^\/api\/products\/([^/]+)\/variants$/)) && method === "POST") return ["product.variant_add", "product", decodeURIComponent(match[1])];
         if ((match = path.match(/^\/api\/products\/([^/]+)$/)) && method === "DELETE") return ["product.delete", "product", decodeURIComponent(match[1])];
@@ -183,8 +184,11 @@ module.exports = function createStaffAuth({ pool, bcrypt }) {
         });
         app.post("/api/admin/me/password", async (req, res) => {
             const oldPass=req.body?.current_password, newPass=req.body?.new_password;
+            const confirmation=req.body?.confirm_password;
             if (typeof oldPass!=="string" || typeof newPass!=="string" || newPass.length<10 || newPass.length>128)
                 return res.status(400).json({ error: "Enter your current password and a new one of 10–128 characters." });
+            if (typeof confirmation !== "string" || confirmation !== newPass)
+                return res.status(400).json({ error: "New passwords do not match. Please retype your new password." });
             try {
                 const r = await pool.query("SELECT password_hash FROM admin_users WHERE id=$1",[req.adminUser.id]);
                 if (!r.rowCount || !(await bcrypt.compare(oldPass,r.rows[0].password_hash)))

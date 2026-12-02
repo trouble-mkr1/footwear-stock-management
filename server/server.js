@@ -250,7 +250,8 @@ function validateOrderItems(items) {
             artNumber,
             colour,
             size,
-            quantity
+            quantity,
+            generationId: item.generation_id == null ? null : String(item.generation_id)
         };
     });
 }
@@ -715,7 +716,9 @@ app.get("/api/customer/products", async (req, res) => {
     try {
         // Sizes may be shown, but NEVER include current quantities in response.
         const result = await pool.query(`
-            SELECT p.art_number, p.price, p.mrp, p.brand,
+            SELECT p.art_number, p.generation_id, p.price, p.mrp, p.brand,
+                   CASE WHEN p.announced_new_at > NOW() - INTERVAL '72 hours' THEN p.announced_new_at END AS new_arrival_at,
+                   CASE WHEN p.announced_stock_at > NOW() - INTERVAL '72 hours' THEN p.announced_stock_at END AS stock_added_at,
                    ARRAY(SELECT pt.tag FROM product_tags pt WHERE pt.art_number=p.art_number ORDER BY pt.tag) AS tags,
                    pv.colour, pv.image,
                    COALESCE(array_agg(DISTINCT s.size ORDER BY s.size)
@@ -731,6 +734,7 @@ app.get("/api/customer/products", async (req, res) => {
         const popularResult = await pool.query(`
             SELECT oi.art_number
             FROM orders o JOIN order_items oi ON oi.order_id=o.id
+            JOIN products p ON p.art_number=oi.art_number AND p.generation_id=oi.product_generation_id
             WHERE LOWER(BTRIM(o.status))='completed'
             GROUP BY oi.art_number
             HAVING COUNT(DISTINCT o.id) >= 3
@@ -743,7 +747,7 @@ app.get("/api/customer/products", async (req, res) => {
         const topSellerResult = await pool.query(`
             SELECT oi.art_number
             FROM orders o JOIN order_items oi ON oi.order_id=o.id
-            JOIN products p ON p.art_number=oi.art_number
+            JOIN products p ON p.art_number=oi.art_number AND p.generation_id=oi.product_generation_id
             WHERE LOWER(BTRIM(o.status))='completed'
             GROUP BY oi.art_number
             HAVING COUNT(DISTINCT o.id) >= 2
@@ -753,7 +757,7 @@ app.get("/api/customer/products", async (req, res) => {
         const trendingResult = await pool.query(`
             SELECT oi.art_number
             FROM orders o JOIN order_items oi ON oi.order_id=o.id
-            JOIN products p ON p.art_number=oi.art_number
+            JOIN products p ON p.art_number=oi.art_number AND p.generation_id=oi.product_generation_id
             WHERE LOWER(BTRIM(o.status))='completed'
               AND o.completed_at >= NOW() - INTERVAL '30 days'
             GROUP BY oi.art_number
@@ -765,8 +769,8 @@ app.get("/api/customer/products", async (req, res) => {
         const catalog = new Map();
         for (const row of result.rows) {
             if (!catalog.has(row.art_number)) catalog.set(row.art_number, {
-                art_number: row.art_number, price: row.price, mrp: row.mrp, brand: row.brand,
-                tags: row.tags, popular: popularArts.has(row.art_number),
+                art_number: row.art_number, generation_id: row.generation_id, price: row.price, mrp: row.mrp, brand: row.brand,
+                tags: row.tags, new_arrival_at: row.new_arrival_at, stock_added_at: row.stock_added_at, popular: popularArts.has(row.art_number),
                 top_seller: topSellerArts.has(row.art_number),
                 trending: trendingArts.has(row.art_number), variants: []
             });
@@ -794,7 +798,7 @@ app.get("/api/customer/orders", async (req, res) => {
         );
         const items = await pool.query(
             `SELECT oi.order_id, oi.art_number, oi.colour, oi.size,
-                    oi.quantity, oi.unit_price, oi.mrp
+                    oi.quantity, oi.unit_price, oi.mrp, oi.product_generation_id
              FROM order_items oi JOIN orders o ON o.id=oi.order_id
              WHERE o.customer_id=$1 ORDER BY oi.order_id DESC, oi.id`,
             [req.session.customerId]
@@ -808,7 +812,7 @@ app.get("/api/customer/orders", async (req, res) => {
             if (parent) parent.items.push({
                 art_number: item.art_number, colour: item.colour,
                 size: item.size, quantity: item.quantity,
-                unit_price: item.unit_price, mrp: item.mrp
+                unit_price: item.unit_price, mrp: item.mrp, generation_id: item.product_generation_id
             });
         }
         res.set("Cache-Control", "no-store");
@@ -854,13 +858,13 @@ app.post("/api/customer/orders", async (req, res) => {
         for (const item of items) {
             const identity = { art_number: item.artNumber, colour: item.colour, size: item.size };
             const variantResult = await client.query(
-                `SELECT pv.id, p.price, p.mrp FROM product_variant pv
+                `SELECT pv.id, p.price, p.mrp, p.generation_id FROM product_variant pv
                  JOIN products p ON p.art_number=pv.art_number
                  WHERE pv.art_number=$1
                    AND LOWER(BTRIM(pv.colour))=LOWER(BTRIM($2::text))`,
                 [item.artNumber, item.colour]
             );
-            if (variantResult.rows.length !== 1) {
+            if (variantResult.rows.length !== 1 || (item.generationId !== null && String(variantResult.rows[0]?.generation_id) !== item.generationId)) {
                 problems.push({ code: "ITEM_UNAVAILABLE", item: identity,
                     message: `Art ${item.artNumber}, ${item.colour}, size ${item.size} is no longer available. Please remove or change this item.` });
                 continue;
@@ -1068,8 +1072,6 @@ app.post('/api/inventory/bulk', bulkInventoryUpload, async (req, res) => {
         client = await pool.connect();
         await client.query('BEGIN');
         if (mode === 'product') {
-            const retired = await client.query('SELECT 1 FROM deleted_products WHERE art_number=$1', [art]);
-            if (retired.rows.length) bulkInputError('This art number belongs to a deleted product and cannot be reused.', 409);
             await client.query(
                 'INSERT INTO products (art_number, price, mrp, brand) VALUES ($1,$2,$3,$4)',
                 [art, Number(body.price), Number(body.mrp), brand]);
@@ -1119,6 +1121,7 @@ app.post('/api/inventory/bulk', bulkInventoryUpload, async (req, res) => {
                 }
             }
         }
+        if (mode !== 'product' && hasPositiveStock) await markStockAnnouncement(client, art);
         await client.query('COMMIT');
         return res.status(mode === 'stock' ? 200 : 201).json({
             message: mode === 'product' ? 'Product and all colours saved.'
@@ -1164,10 +1167,14 @@ app.put("/api/products/:artNumber/details", async (req, res) => {
             return res.status(400).json({ error: "Tags must be unique (case-insensitive)." });
         client = await pool.connect();
         await client.query("BEGIN");
-        const existing = await client.query("SELECT art_number FROM products WHERE art_number=$1 FOR UPDATE", [art]);
+        const existing = await client.query("SELECT art_number,generation_id FROM products WHERE art_number=$1 FOR UPDATE", [art]);
         if (!existing.rows.length) {
             await client.query("ROLLBACK");
             return res.status(404).json({ error: "Product not found. Please refresh the catalogue." });
+        }
+        if (body.expected_generation != null && String(existing.rows[0].generation_id) !== String(body.expected_generation)) {
+            await client.query("ROLLBACK");
+            return res.status(409).json({error:"This article was replaced. Refresh Products before editing."});
         }
         await client.query("UPDATE products SET brand=$1, price=$2, mrp=$3 WHERE art_number=$4",
             [body.brand.trim(), price, mrp, art]);
@@ -1187,8 +1194,8 @@ app.put("/api/products/:artNumber/details", async (req, res) => {
 });
 
 // Remove a live article and its variants, size stock and unshared images.
-// Invoice history is retained in order_items; deleted_products stores its former
-// brand for historical analytics and permanently reserves the old art number.
+// Invoice history is retained in order_items; deleted_products stores the
+// latest deletion for reference; historical order snapshots keep each generation separate.
 app.delete("/api/products/:artNumber", async (req, res) => {
     const art = String(req.params.artNumber || "").trim();
     if (!art || art.length > 80) return res.status(400).json({ error: "Invalid art number." });
@@ -1198,27 +1205,25 @@ app.delete("/api/products/:artNumber", async (req, res) => {
         client = await pool.connect();
         await client.query("BEGIN");
         const product = await client.query(
-            "SELECT art_number, brand FROM products WHERE art_number=$1 FOR UPDATE", [art]
+            "SELECT art_number, brand, generation_id FROM products WHERE art_number=$1 FOR UPDATE", [art]
         );
         if (!product.rows.length) {
             await client.query("ROLLBACK");
             return res.status(404).json({ error: "Product not found. Refresh the catalogue." });
         }
-        const pending = await client.query(`
-            SELECT o.id FROM orders o
-            JOIN order_items oi ON oi.order_id=o.id
-            WHERE oi.art_number=$1 AND LOWER(BTRIM(o.status))='pending'
-            LIMIT 1`, [art]);
-        if (pending.rows.length) {
-            await client.query("ROLLBACK");
-            return res.status(409).json({
-                error: `Art ${art} is included in pending order #${pending.rows[0].id}. Complete or resolve that order before deleting this product.`
-            });
-        }
+        if (req.body?.expected_generation != null && String(product.rows[0].generation_id) !== String(req.body.expected_generation))
+            bulkInputError("This article was replaced. Refresh Products before deleting.",409);
         const variants = await client.query(
-            "SELECT id, image FROM product_variant WHERE art_number=$1 FOR UPDATE", [art]);
+            "SELECT id, image FROM product_variant WHERE art_number=$1 ORDER BY id FOR UPDATE", [art]);
+        await client.query(`SELECT s.id FROM stock s JOIN product_variant pv ON pv.id=s.variant_id
+            WHERE pv.art_number=$1 ORDER BY s.variant_id,s.size FOR UPDATE OF s`, [art]);
+        const pending = await client.query(`
+            SELECT o.id FROM orders o JOIN order_items oi ON oi.order_id=o.id
+            WHERE oi.art_number=$1 AND LOWER(BTRIM(o.status))='pending' LIMIT 1`, [art]);
+        if (pending.rows.length) bulkInputError(`Art ${art} is included in pending order #${pending.rows[0].id}. Complete or resolve it first.`,409);
         images = [...new Set(variants.rows.map(r => r.image).filter(Boolean))];
-        await client.query("INSERT INTO deleted_products (art_number,brand) VALUES ($1,$2)",
+        await client.query(`INSERT INTO deleted_products (art_number,brand) VALUES ($1,$2)
+            ON CONFLICT (art_number) DO UPDATE SET brand=EXCLUDED.brand, deleted_at=NOW()`,
             [art, product.rows[0].brand]);
         await client.query(`DELETE FROM stock WHERE variant_id IN
             (SELECT id FROM product_variant WHERE art_number=$1)`, [art]);
@@ -1228,11 +1233,16 @@ app.delete("/api/products/:artNumber", async (req, res) => {
         await client.query("COMMIT");
     } catch (error) {
         await rollbackQuietly(client);
-        console.error("Delete product error:", error);
-        return res.status(500).json({ error: "Unable to delete this product. Nothing was changed." });
+        if (!error.statusCode) console.error("Delete product error:", error);
+        return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Unable to delete this product. Nothing was changed." });
     } finally {
         if (client) client.release();
     }
+    await removeUnusedProductImages(images);
+    return res.json({ message: `Product ${art} and its live stock, colours and images were deleted. Existing invoices are preserved.` });
+});
+
+async function removeUnusedProductImages(images) {
     // Image files are removed only when no other product still uses them.
     // File failures do not undo the committed database deletion; log for cleanup.
     for (const filename of images) {
@@ -1255,19 +1265,18 @@ app.delete("/api/products/:artNumber", async (req, res) => {
             }
         } catch (error) { console.error("Image reference check error:", error); }
     }
-    return res.json({ message: `Product ${art} and its live stock, colours and images were deleted. Existing invoices are preserved.` });
-});
+}
 
 app.get("/api/products", async (req, res) => {
     try {
         const result = await pool.query(`
             SELECT
-                p.art_number,
+                p.art_number, p.generation_id,
                 p.price,
                 p.mrp,
                 p.brand,
                 ARRAY(SELECT pt.tag FROM product_tags pt WHERE pt.art_number=p.art_number ORDER BY pt.tag) AS tags,
-                pv.colour,
+                pv.id AS variant_id, pv.colour,
                 pv.image,
                 s.size,
                 s.quantity
@@ -1285,6 +1294,7 @@ app.get("/api/products", async (req, res) => {
             if (!products[row.art_number]) {
                 products[row.art_number] = {
                     art_number: row.art_number,
+                    generation_id: row.generation_id,
                     price: row.price,
                     mrp: row.mrp,
                     brand: row.brand,
@@ -1295,6 +1305,7 @@ app.get("/api/products", async (req, res) => {
 
             if (!products[row.art_number].variants[row.colour]) {
                 products[row.art_number].variants[row.colour] = {
+                    id: row.variant_id,
                     colour: row.colour,
                     image: row.image,
                     stock: []
@@ -1324,6 +1335,65 @@ app.get("/api/products", async (req, res) => {
 });
 
 
+
+// Correct available stock, or remove a size/colour. All mutations are admin-only.
+app.patch("/api/products/:artNumber/inventory", async (req, res) => {
+    const art = String(req.params.artNumber || "").trim();
+    const { action, variant_id: variantId, size, quantity, expected_quantity: expected, expected_stock: expectedStock } = req.body || {};
+    const validQty = n => Number.isSafeInteger(n) && n >= 0 && n <= 1000000;
+    const validExistingQty = n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647;
+    if (!art || art.length > 80 || !Number.isSafeInteger(variantId) || variantId < 1 ||
+        !["set_quantity", "delete_size", "delete_colour"].includes(action) ||
+        (action !== "delete_colour" && (!Number.isSafeInteger(size) || size < 1 || size > 999 || !validExistingQty(expected))) ||
+        (action === "set_quantity" && !validQty(quantity)) ||
+        (action === "delete_colour" && (!Array.isArray(expectedStock) || expectedStock.some(r =>
+            !Number.isSafeInteger(r?.size) || r.size < 1 || !validExistingQty(r.quantity)))))
+        return res.status(400).json({error: "Invalid inventory correction."});
+    let client, removedImage;
+    try {
+        client = await pool.connect();
+        await client.query("BEGIN");
+        const product = await client.query("SELECT art_number FROM products WHERE art_number=$1 FOR UPDATE", [art]);
+        if (!product.rows.length) bulkInputError("Product no longer exists. Refresh Products.", 404);
+        const variant = await client.query("SELECT id,colour,image FROM product_variant WHERE id=$1 AND art_number=$2 FOR UPDATE", [variantId, art]);
+        if (!variant.rows.length) bulkInputError("Colour no longer exists. Refresh Products.", 409);
+        const stock = (await client.query("SELECT size,quantity FROM stock WHERE variant_id=$1 ORDER BY size FOR UPDATE", [variantId])).rows;
+        const current = stock.find(row => row.size === size);
+        if (action === "delete_colour") {
+            const expectedRows = [...expectedStock].sort((a,b)=>a.size-b.size).map(r=>[r.size,r.quantity]);
+            if (JSON.stringify(expectedRows) !== JSON.stringify(stock.map(r=>[r.size,r.quantity])))
+                bulkInputError("Stock changed since opening this page. Refresh and try again.",409);
+        } else if (!current || current.quantity !== expected) {
+            bulkInputError("Stock changed since opening this page. Refresh and try again.",409);
+        }
+        if (action !== "set_quantity") {
+            const pending = await client.query(`SELECT o.id FROM orders o JOIN order_items oi ON oi.order_id=o.id
+                WHERE oi.art_number=$1 AND LOWER(BTRIM(oi.colour))=LOWER(BTRIM($2::text))
+                AND LOWER(BTRIM(o.status))='pending' AND ($3::integer IS NULL OR oi.size=$3) LIMIT 1`,
+                [art, variant.rows[0].colour, action === "delete_colour" ? null : size]);
+            if (pending.rows.length) bulkInputError(`Pending order #${pending.rows[0].id} uses this stock. Resolve it before deleting.`,409);
+        }
+        if (action === "set_quantity") {
+            await client.query("UPDATE stock SET quantity=$1 WHERE variant_id=$2 AND size=$3", [quantity,variantId,size]);
+        } else if (action === "delete_size") {
+            if (stock.length <= 1) bulkInputError("Use Delete Colour to remove its last size.",409);
+            await client.query("DELETE FROM stock WHERE variant_id=$1 AND size=$2",[variantId,size]);
+        } else {
+            const variants = await client.query("SELECT id FROM product_variant WHERE art_number=$1",[art]);
+            if (variants.rows.length <= 1) bulkInputError("Use Delete Product to remove the last colour.",409);
+            await client.query("DELETE FROM stock WHERE variant_id=$1",[variantId]);
+            await client.query("DELETE FROM product_variant WHERE id=$1",[variantId]);
+            removedImage = variant.rows[0].image;
+        }
+        await client.query("COMMIT");
+    } catch (error) {
+        await rollbackQuietly(client);
+        if (!error.statusCode) console.error("Inventory correction failed:",error);
+        return res.status(error.statusCode || 500).json({error:error.statusCode ? error.message : "Unable to update inventory. Refresh and try again."});
+    } finally { if (client) client.release(); }
+    if (removedImage) await removeUnusedProductImages([removedImage]);
+    return res.json({message:"Inventory updated.",art_number:art});
+});
 
 // Admin-only customer directory. Never select or return password_hash.
 app.get("/api/admin/customers", async (req, res) => {
@@ -1394,7 +1464,13 @@ app.get("/api/dashboard", async (req, res) => {
     }
 });
 
+// Called only within the successful stock-addition transaction.
+async function markStockAnnouncement(client, artNumber) {
+    await client.query("UPDATE products SET announced_stock_at=now() WHERE art_number=$1", [artNumber]);
+}
+
 app.post("/api/stock",async(req, res) => {
+    let client, committed = false;
     try {
         const artNumber = String(req.body.art_number || "").trim();
         const colour = String(req.body.colour || "").trim();
@@ -1421,11 +1497,13 @@ app.post("/api/stock",async(req, res) => {
             });
         }
 
+        client = await pool.connect();
+        await client.query("BEGIN");
         // check if the product exists
-        const productResult = await pool.query(
+        const productResult = await client.query(
             `SELECT art_number
             FROM products
-            WHERE art_number = $1`,
+            WHERE art_number = $1 FOR UPDATE`,
             [artNumber]
         );
 
@@ -1436,7 +1514,7 @@ app.post("/api/stock",async(req, res) => {
         }
 
         // find the matching colour
-        const variantResult = await pool.query (
+        const variantResult = await client.query (
             `SELECT id
             FROM product_variant
             WHERE art_number = $1
@@ -1457,7 +1535,7 @@ app.post("/api/stock",async(req, res) => {
         const variantId = variantResult.rows[0].id;
 
         // add to existing stock or crearte a new size entry
-        await pool.query(
+        await client.query(
             `INSERT INTO stock (variant_id, size, quantity)
             VALUES ($1, $2, $3)
             ON CONFLICT (variant_id, size)
@@ -1465,6 +1543,9 @@ app.post("/api/stock",async(req, res) => {
             [variantId, size, quantity]
         );
 
+        await markStockAnnouncement(client, artNumber);
+        await client.query("COMMIT");
+        committed = true;
         res.json({
             message: "Stock added Successfully"
         });
@@ -1475,6 +1556,11 @@ app.post("/api/stock",async(req, res) => {
         return res.status(500).json({
             error:"Failed to add Stock"
         });
+    } finally {
+        if (client) {
+            if (!committed) await rollbackQuietly(client);
+            client.release();
+        }
     }
 });
 
@@ -1557,12 +1643,6 @@ app.post("/api/products", uploadProductImage, async (req, res) => {
             [artNumber]
         );
 
-        const retired = await client.query('SELECT 1 FROM deleted_products WHERE art_number=$1', [artNumber]);
-        if (retired.rows.length) {
-            await client.query("ROLLBACK");
-            deleteUploadedImage(image);
-            return res.status(409).json({ error: "This art number was previously deleted and cannot be reused." });
-        }
         if (productResult.rows.length > 0) {
             await client.query("ROLLBACK");
             deleteUploadedImage(image);
@@ -1680,7 +1760,7 @@ app.post("/api/products/:artNumber/variants", uploadProductImage, async (req, re
         const productResult = await client.query(
             `SELECT art_number
              FROM products
-             WHERE art_number = $1`,
+             WHERE art_number = $1 FOR UPDATE`,
             [artNumber]
         );
 
@@ -1730,6 +1810,7 @@ app.post("/api/products/:artNumber/variants", uploadProductImage, async (req, re
             [variantId, size, quantity]
         );
 
+        await markStockAnnouncement(client, artNumber);
         await client.query("COMMIT");
         transactionStarted = false;
 
@@ -1853,7 +1934,7 @@ app.put("/api/orders/:id", async (req, res) => {
                 colour,
                 size,
                 unit_price,
-                mrp
+                mrp, product_generation_id, brand_snapshot
             FROM order_items
             WHERE order_id = $1
             ORDER BY id`,
@@ -1873,7 +1954,7 @@ app.put("/api/orders/:id", async (req, res) => {
             if (!previousPrices.has(key)) {
                 previousPrices.set(key, {
                     unit_price: oldItem.unit_price,
-                    mrp: oldItem.mrp
+                    mrp: oldItem.mrp, product_generation_id: oldItem.product_generation_id, brand_snapshot: oldItem.brand_snapshot
                 });
             }
         }
@@ -1993,8 +2074,8 @@ app.put("/api/orders/:id", async (req, res) => {
             // Save the revised order item
             await client.query(
                 `INSERT INTO order_items
-                (order_id, art_number, colour, size, quantity, unit_price, mrp)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                (order_id, art_number, colour, size, quantity, unit_price, mrp, product_generation_id, brand_snapshot)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
                 [
                     orderId,
                     item.artNumber,
@@ -2002,7 +2083,9 @@ app.put("/api/orders/:id", async (req, res) => {
                     item.size,
                     item.quantity,
                     unitPrice,
-                    itemMrp
+                    itemMrp,
+                    previousPrice?.product_generation_id ?? null,
+                    previousPrice?.brand_snapshot ?? null
                 ]
             );
         }

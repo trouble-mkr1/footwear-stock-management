@@ -402,6 +402,27 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             assert.equal(JSON.stringify(products.body).includes('"quantity"'), false);
             assert.equal(JSON.stringify(products.body).includes('"stock"'), false);
         });
+        await t.test("Customer announcements distinguish new products, restocks, expiry and failed writes", async () => {
+            const getMatrix = async () => {
+                const r = await customerApi("GET", "/api/customer/products");
+                assert.equal(r.status, 200, JSON.stringify(r.body));
+                const p = r.body.find(p => p.art_number === matrixArt);
+                assert.ok(p);
+                return p;
+            };
+            const initial = await getMatrix();
+            assert.ok(initial.new_arrival_at);
+            assert.ok(initial.stock_added_at);
+            await pool.query("UPDATE products SET announced_new_at=now()-interval '73 hours', announced_stock_at=now()-interval '73 hours' WHERE art_number=$1", [matrixArt]);
+            const expired = await getMatrix();
+            assert.equal(expired.new_arrival_at, null);
+            assert.equal(expired.stock_added_at, null);
+            const failed = await bulk('stock', {art_number:matrixArt, variants:[{colour:'MissingColour', sizes:[{size:6,quantity:1}]}]});
+            assert.equal(failed.status, 409);
+            assert.equal((await getMatrix()).stock_added_at, null);
+            // Restore fixture timestamps for subsequent tests.
+            await pool.query("UPDATE products SET announced_new_at=$1, announced_stock_at=$2 WHERE art_number=$3", [initial.new_arrival_at, initial.stock_added_at, matrixArt]);
+        });
         await t.test("Over-stock customer order rolls back without exposing the stock count", async () => {
             const before = await currentQty();
             const r = await customerApi("POST", "/api/customer/orders", {items: item(999)});
@@ -675,6 +696,13 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
                 });
                 assert.equal(created.status,201,JSON.stringify(created.body));
                 orderId=created.body.order_id;
+                const inventoryPath = `/api/products/${encodeURIComponent(delArt)}/inventory`;
+                const oldGeneration = (await pool.query("SELECT generation_id FROM products WHERE art_number=$1",[delArt])).rows[0].generation_id;
+                const correction = {action:"set_quantity",variant_id:variant.rows[0].id,size:8,expected_quantity:8,quantity:7};
+                assert.equal((await customerApi("PATCH",inventoryPath,correction)).status,401);
+                assert.equal((await api("PATCH",inventoryPath,{...correction,expected_quantity:10})).status,409);
+                assert.equal((await api("PATCH",inventoryPath,correction)).status,200);
+                assert.equal((await api("PATCH",inventoryPath,{action:"delete_size",variant_id:variant.rows[0].id,size:8,expected_quantity:7})).status,409);
                 const pending = await api("DELETE",`/api/products/${encodeURIComponent(delArt)}`);
                 assert.equal(pending.status,409,JSON.stringify(pending.body));
                 assert.equal((await pool.query("SELECT COUNT(*) AS count FROM products WHERE art_number=$1",[delArt])).rows[0].count,"1");
@@ -696,6 +724,22 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
                 const analytics=await api("GET","/api/analytics");
                 assert.equal(analytics.status,200);
                 assert.ok(analytics.body.brands.some(b=>b.brand==="Archived Brand"));
+                const recreated = await bulk("product", {art_number:delArt,brand:"Replacement Brand",price:600,mrp:999,tags:[],variants:[{colour:"Black",sizes:[{size:8,quantity:5},{size:9,quantity:3}]},{colour:"White",sizes:[{size:8,quantity:2}]}]},2);
+                assert.equal(recreated.status,201,JSON.stringify(recreated.body));
+                const refreshed = (await api("GET","/api/products")).body.find(p=>p.art_number===delArt);
+                assert.notEqual(refreshed.generation_id,oldGeneration);
+                const black=refreshed.variants.find(v=>v.colour==="Black");
+                const white=refreshed.variants.find(v=>v.colour==="White");
+                assert.equal((await customerApi("POST","/api/customer/orders",{items:[{art_number:delArt,colour:"Black",size:8,quantity:1,generation_id:oldGeneration}]})).status,409);
+                assert.equal((await api("PATCH",inventoryPath,{action:"delete_size",variant_id:black.id,size:9,expected_quantity:3})).status,200);
+                assert.equal((await api("PATCH",inventoryPath,{action:"delete_colour",variant_id:white.id,expected_stock:white.stock})).status,200);
+                const historic=(await pool.query("SELECT brand_snapshot,product_generation_id,unit_price FROM order_items WHERE order_id=$1",[orderId])).rows[0];
+                assert.equal(historic.brand_snapshot,"Archived Brand");
+                assert.equal(historic.product_generation_id,oldGeneration);
+                assert.equal(Number(historic.unit_price),450);
+                assert.equal((await api("DELETE",`/api/products/${encodeURIComponent(delArt)}`,{expected_generation:oldGeneration})).status,409);
+                assert.equal((await api("DELETE",`/api/products/${encodeURIComponent(delArt)}`)).status,200);
+
             } finally {
                 if (orderId) {
                     await pool.query("DELETE FROM order_items WHERE order_id=$1",[orderId]);

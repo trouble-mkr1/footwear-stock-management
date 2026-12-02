@@ -105,6 +105,40 @@
             strip.appendChild(button);
         }
     }
+    function renderInventoryUpdates() {
+        const section = byId("inventory-updates");
+        const list = byId("inventory-update-list");
+        const recent = value => {
+            const time = Date.parse(value);
+            return Number.isFinite(time) && time > Date.now() - 72 * 60 * 60 * 1000;
+        };
+        const arrivals = state.products.filter(p => recent(p.new_arrival_at));
+        const restocks = state.products.filter(p => recent(p.stock_added_at) && !recent(p.new_arrival_at));
+        list.replaceChildren();
+        for (const [title, products, field] of [["New products added — check them out!", arrivals, "new_arrival_at"],
+                ["New stock added for these art numbers", restocks, "stock_added_at"]]) {
+            if (!products.length) continue;
+            const group = node("details", "inventory-update-group");
+            group.open = true;
+            group.appendChild(node("summary", "", `${title} (${products.length})`));
+            const links = node("div", "inventory-update-links");
+            for (const product of [...products].sort((a,b) => Date.parse(b[field]) - Date.parse(a[field]))) {
+                const button = node("button", "inventory-update-link", `Art No: ${product.art_number}`);
+                button.type = "button";
+                button.addEventListener("click", () => {
+                    state.brand = "";
+                    byId("customer-search").value = product.art_number;
+                    renderBrandFilters();
+                    renderProducts();
+                    byId("customer-search").scrollIntoView({block:"center", behavior:"smooth"});
+                });
+                links.appendChild(button);
+            }
+            group.appendChild(links);
+            list.appendChild(group);
+        }
+        section.hidden = !list.childElementCount;
+    }
     function renderProducts() {
         const list = byId("customer-products");
         list.replaceChildren();
@@ -194,7 +228,7 @@
                     return;
                 }
                 const art = product.art_number, colour = variants.value, size = Number(sizes.value);
-                const existing = state.cart.find(i => i.art_number === art && i.colour === colour && i.size === size);
+                const existing = state.cart.find(i => i.art_number === art && i.colour === colour && i.size === size && String(i.generation_id) === String(product.generation_id));
                 if (existing) {
                     if (existing.quantity + qty > 1000) {
                         HawaUI.alert("Please limit each item to 1,000 pairs."); return;
@@ -204,7 +238,7 @@
                     if (state.cart.length >= 30) {
                         HawaUI.alert("Maximum 30 items in one order."); return;
                     }
-                    state.cart.push({art_number: art, colour, size, quantity: qty});
+                    state.cart.push({art_number: art, colour, size, quantity: qty, generation_id: product.generation_id});
                 }
                 clearStockIssue({ art_number: art, colour, size });
                 renderCart();
@@ -343,9 +377,12 @@
                 reorder.addEventListener("click", () => {
                     const copied = (order.items || []).map(item => ({
                         art_number: item.art_number, colour: item.colour,
-                        size: Number(item.size), quantity: Number(item.quantity)
+                        size: Number(item.size), quantity: Number(item.quantity), generation_id: item.generation_id
                     }));
                     if (!copied.length) return;
+                    if (copied.some(item => !item.generation_id || String(findProduct(item.art_number)?.generation_id) !== String(item.generation_id))) {
+                        HawaUI.alert("Some articles were removed or replaced. Please select the current products manually."); return;
+                    }
                     if (copied.length > 30) { HawaUI.alert("Too many items to reorder together."); return; }
                     state.cart = copied;
                     clearStockIssue();
@@ -457,6 +494,18 @@
     }
 
     async function boot() {
+        // Expire banners in an open tab without interrupting the shopping cart.
+        window.setInterval(() => {
+            const section = byId("inventory-updates");
+            if (!section.hidden && state.products.some(p => [p.new_arrival_at,p.stock_added_at].some(v => v && Date.parse(v) <= Date.now() - 72*60*60*1000))) {
+                state.products.forEach(p => {
+                    for (const key of ["new_arrival_at","stock_added_at"]) {
+                        if (p[key] && Date.parse(p[key]) <= Date.now() - 72*60*60*1000) p[key] = null;
+                    }
+                });
+                renderInventoryUpdates();
+            }
+        }, 60000);
         byId("customer-profile-button").addEventListener("click", () => {
             if (!state.profile) return;
             fillProfileForm(state.profile);
@@ -496,6 +545,7 @@
             ]);
             displayProfile(profile);
             state.products = products;
+            renderInventoryUpdates();
             renderBrandFilters();
             renderProducts();
             renderCart();

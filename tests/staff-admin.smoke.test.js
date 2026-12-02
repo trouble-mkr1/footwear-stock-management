@@ -55,3 +55,11 @@ test("Owner-only frontend, self-service password and referenced assets exist", (
     assert.ok(fs.existsSync(path.join(root,file)));
   assert.match(js,/session\.adminRole\s*===\s*"owner"/);
 });
+
+
+test("Admin password dialog requires retyping the new password", () => {
+ const html=read("public/index.html"), js=read("public/js/staff-admin.js");
+ assert.match(html,/id="staff-own-password-confirm"[^>]*required/);
+ assert.match(js,/new_password !== confirm_password/);
+ assert.match(js,/current_password,\s*new_password,\s*confirm_password/);
+});

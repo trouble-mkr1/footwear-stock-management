@@ -110,6 +110,7 @@ button.addEventListener("click", () => {
 $("staff-refresh").addEventListener("click", loadPage);
 $("my-password-button").addEventListener("click", () => $("admin-password-dialog").showModal());
 $("admin-password-cancel").addEventListener("click", () => $("admin-password-dialog").close());
+$("admin-password-dialog").addEventListener("close", () => $("admin-password-form").reset());
 $("staff-create-form").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -135,6 +136,14 @@ $("admin-password-form").addEventListener("submit", async event => {
 
     const current_password = $("staff-current-password").value;
     const new_password = $("staff-own-password").value;
+    const confirm_password = $("staff-own-password-confirm").value;
+
+    if (new_password !== confirm_password) {
+        HawaUI.alert("New passwords do not match. Please retype your new password.", {
+            title: "Password Update"
+        });
+        return;
+    }
 
     const submit = form.querySelector("button[type=submit]");
     submit.disabled = true;
@@ -142,7 +151,8 @@ $("admin-password-form").addEventListener("submit", async event => {
     try {
         await call("POST", "/api/admin/me/password", {
             current_password,
-            new_password
+            new_password,
+            confirm_password
         });
 
         form.reset();
@@ -167,6 +177,7 @@ call("GET", "/api/auth/session").then(session => {
     if (session.authenticated && session.role === "admin" && session.adminRole === "owner") {
         loggedInAs = session.username;
         button.classList.remove("hidden");
+        if (new URLSearchParams(window.location.search).get("page") === "staff") button.click();
     }
 }).catch(() => {});
 })();

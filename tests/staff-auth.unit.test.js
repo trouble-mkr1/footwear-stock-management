@@ -76,3 +76,36 @@ test("First verified env login creates the owner exactly once", async () => {
   if (oldHash===undefined) delete process.env.ADMIN_PASSWORD_HASH;else process.env.ADMIN_PASSWORD_HASH=oldHash;
  }
 });
+
+
+test("Self-service password change rejects missing or mismatched confirmation before any database access", async () => {
+ const auth=staffAuthFactory({pool:{query:async()=>{throw new Error("Unexpected database access");}},bcrypt:fakeBcrypt});
+ let handler;
+ auth.registerRoutes({get(){},patch(){},post(path,...handlers){if(path==="/api/admin/me/password") handler=handlers.at(-1);}});
+ assert.equal(typeof handler,"function");
+ for (const confirm_password of [undefined,"DifferentPassword123"]) {
+  const res=fakeRes();
+  await handler({body:{current_password:"correct",new_password:"NewPassword123",confirm_password},adminUser:admin},res);
+  assert.equal(res.code,400);
+  assert.match(res.body.error,/do not match/);
+ }
+});
+
+test("Matching password confirmation retains current-password verification and session revocation", async () => {
+ const calls=[];
+ const pool={query:async(sql,params)=>{calls.push([sql,params]);return {rowCount:1,rows:[sql.startsWith("SELECT")?{password_hash:"hash"}:{auth_version:2}]};}};
+ const auth=staffAuthFactory({pool,bcrypt:fakeBcrypt});
+ let handler;
+ auth.registerRoutes({get(){},patch(){},post(path,...handlers){if(path==="/api/admin/me/password") handler=handlers.at(-1);}});
+ const session={adminVersion:1,save(cb){cb();}};
+ const body={current_password:"incorrect",new_password:"NewPassword123",confirm_password:"NewPassword123"};
+ const wrong=fakeRes();
+ await handler({body,adminUser:admin,session},wrong);
+ assert.equal(wrong.code,403);
+ assert.equal(calls.length,1);
+ const success=fakeRes();
+ await handler({body:{...body,current_password:"correct"},adminUser:admin,session},success);
+ assert.match(success.body.message,/Password changed/);
+ assert.equal(session.adminVersion,2);
+ assert.match(calls.at(-1)[0],/auth_version=auth_version\+1/);
+});

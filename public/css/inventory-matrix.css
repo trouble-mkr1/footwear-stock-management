@@ -37,3 +37,11 @@
 @media (max-width:390px) { .matrix-actions {flex-direction:column; align-items:stretch;} .matrix-size-row {gap:6px; padding:8px;} }
 
 .matrix-colour-status { padding:9px 11px; border:1px solid #d8e7f9; background:#f1f7ff; color:#1d4f87; border-radius:8px; margin:10px 0; }
+
+.matrix-photo-options {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.matrix-photo-options.hidden,.matrix-image[hidden]{display:none!important}
+.matrix-photo-status{overflow-wrap:anywhere;font-size:14px;color:#294568}
+
+.matrix-image-fields > p:first-child { flex-basis:100%; margin:0; font-weight:600; color:#263b5a; }
+.matrix-photo-options { margin:0; }
+@media(max-width:600px){.matrix-photo-options{width:100%}.matrix-photo-options button{flex:1;min-width:0;min-height:44px}}
