@@ -140,8 +140,8 @@ module.exports = function createStaffAuth({ pool, bcrypt }) {
             const displayName = cleanName(req.body?.display_name);
             const password = req.body?.password;
             if (!usernamePattern.test(username) || !validName(displayName) ||
-                typeof password !== "string" || password.length < 10 || password.length > 128) {
-                return res.status(400).json({ error: "Enter a valid username, name and password (10–128 characters)." });
+                typeof password !== "string" || password.length < 10 || Buffer.byteLength(password,"utf8") > 72) {
+                return res.status(400).json({ error: "Enter a valid username, name and password (at least 10 characters and at most 72 UTF-8 bytes)." });
             }
             try {
                 const hash = await bcrypt.hash(password, 12);
@@ -170,8 +170,8 @@ module.exports = function createStaffAuth({ pool, bcrypt }) {
         });
         app.post("/api/admin/staff/:id/password", requireOwner, async (req, res) => {
             const id = Number(req.params.id), password = req.body?.password;
-            if (!Number.isSafeInteger(id) || id <= 0 || typeof password !== "string" || password.length < 10 || password.length > 128) {
-                return res.status(400).json({ error: "Enter a new password of 10–128 characters." });
+            if (!Number.isSafeInteger(id) || id <= 0 || typeof password !== "string" || password.length < 10 || Buffer.byteLength(password,"utf8") > 72) {
+                return res.status(400).json({ error: "Enter a new password of at least 10 characters and at most 72 UTF-8 bytes." });
             }
             try {
                 const hash = await bcrypt.hash(password,12);
@@ -185,8 +185,8 @@ module.exports = function createStaffAuth({ pool, bcrypt }) {
         app.post("/api/admin/me/password", async (req, res) => {
             const oldPass=req.body?.current_password, newPass=req.body?.new_password;
             const confirmation=req.body?.confirm_password;
-            if (typeof oldPass!=="string" || typeof newPass!=="string" || newPass.length<10 || newPass.length>128)
-                return res.status(400).json({ error: "Enter your current password and a new one of 10–128 characters." });
+            if (typeof oldPass!=="string" || typeof newPass!=="string" || newPass.length<10 || Buffer.byteLength(newPass,"utf8")>72)
+                return res.status(400).json({ error: "Enter your current password and a new one of at least 10 characters and at most 72 UTF-8 bytes." });
             if (typeof confirmation !== "string" || confirmation !== newPass)
                 return res.status(400).json({ error: "New passwords do not match. Please retype your new password." });
             try {

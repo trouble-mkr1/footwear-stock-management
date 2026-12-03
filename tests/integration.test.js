@@ -19,6 +19,9 @@ const root = path.resolve(__dirname, "..");
 const testDb = process.env.TEST_DB_NAME;
 
 function requireDedicatedDatabase() {
+    if (!(["localhost", "127.0.0.1", "::1"].includes(process.env.DB_HOST || "localhost"))) {
+        throw new Error("Integration tests must use a local PostgreSQL host, never Railway.");
+    }
     if (process.env.RUN_DB_TESTS !== "YES_I_WANT_TO_TEST") {
         throw new Error("Integration tests are disabled. Set RUN_DB_TESTS=YES_I_WANT_TO_TEST explicitly.");
     }
@@ -72,8 +75,10 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
     let cookie;
     let customerCookie;
     let otherCustomerCookie;
-    const customerPhone = String(crypto.randomInt(1000000000, 9999999999));
-    const otherPhone = String(crypto.randomInt(1000000000, 9999999999));
+    const fixturePhones = new Set();
+    function testPhone() { const phone=String(crypto.randomInt(6000000000,9999999999)); fixturePhones.add(phone); return phone; }
+    const customerPhone = testPhone();
+    const otherPhone = testPhone();
     let customerId;
     let otherCustomerId;
     let fixtureAdminId;
@@ -95,6 +100,33 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
         let body;
         try { body = await response.json(); } catch (_) { body = null; }
         return { status: response.status, body, headers: response.headers };
+    }
+    async function authPost(route, payload, browserCookie) {
+        const headers={"Content-Type":"application/json"};
+        if(browserCookie) headers.Cookie=browserCookie;
+        const response=await fetch(base+route,{method:"POST",headers,body:JSON.stringify(payload)});
+        return {status:response.status,body:await response.json(),headers:response.headers};
+    }
+    async function otpProof(phone,purpose="signup",checks=false) {
+        const sent=await authPost("/api/auth/otp/send",{phone,purpose});
+        assert.equal(sent.status,200,JSON.stringify(sent.body));
+        const browserCookie=sent.headers.get("set-cookie")?.split(";")[0];
+        assert.ok(browserCookie);
+        const payload={phone,purpose,challenge_id:sent.body.challenge_id,otp:"654321"};
+        if(checks){
+            assert.equal((await authPost("/api/auth/otp/verify",payload)).status,400,"OTP must be browser-bound");
+            assert.equal((await authPost("/api/auth/otp/verify",{...payload,otp:"111111"},browserCookie)).status,400);
+            assert.equal((await authPost("/api/auth/otp/verify",{...payload,purpose:"reset"},browserCookie)).status,400);
+            assert.equal((await authPost("/api/auth/otp/send",{phone,purpose},browserCookie)).status,429);
+        }
+        const verified=await authPost("/api/auth/otp/verify",payload,browserCookie);
+        assert.equal(verified.status,200,JSON.stringify(verified.body));
+        assert.equal(verified.body.verified,true);
+        return {browserCookie,challenge_id:sent.body.challenge_id};
+    }
+    async function signup(payload,checks=false) {
+        const proof=await otpProof(payload.phone,"signup",checks);
+        return authPost("/api/auth/signup",{...payload,confirm_password:payload.password,challenge_id:proof.challenge_id},proof.browserCookie);
     }
     const item = quantity => [{ art_number: art, colour: "Blue", size: 8, quantity }];
     async function customerApi(method, route, payload, useOtherCustomer = false) {
@@ -134,7 +166,7 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             `INSERT INTO admin_users (username,display_name,password_hash,role)
              VALUES ($1,$2,$3,'staff') RETURNING id`, [adminUser,"Integration Test",hash]);
         fixtureAdminId = adminFixture.rows[0].id;
-        child = spawn(process.execPath, [path.join(root, "server/server.js")], {
+        child = spawn(process.execPath, ["--require",path.join(root,"tests/fixtures/mock-msg91.js"),path.join(root, "server/server.js")], {
             cwd: root,
             env: {
                 ...process.env,
@@ -142,7 +174,7 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
                 ADMIN_USERNAME: adminUser,
                 ADMIN_PASSWORD_HASH: hash,
                 SESSION_SECRET: crypto.randomBytes(32).toString("hex"),
-                NODE_ENV: "test", PORT: String(port), IMAGE_UPLOAD_DIR: tempImageDir, CUSTOMER_SIGNUP_ENABLED: "true"
+                NODE_ENV: "test", PORT: String(port), IMAGE_STORAGE_MODE:"local", IMAGE_UPLOAD_DIR: tempImageDir, CUSTOMER_SIGNUP_ENABLED: "true", CUSTOMER_OTP_ENABLED:"true", MSG91_AUTH_KEY:"integration-mock-key", MSG91_WIDGET_ID:"integration-mock-widget", OTP_DAILY_LIMIT:"100", PUBLIC_ORIGIN:base
             },
             stdio: ["ignore", "pipe", "pipe"]
         });
@@ -343,7 +375,20 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             assert.ok(report.body.summary.pairsDelivered >= 2);
             assert.ok(report.body.articles.some(row => row.artNumber === art && row.units >= 2));
             assert.ok(report.body.sizes.some(row => row.size === 8));
-            assert.ok(report.body.shops.some(row => row.topArtNumber === art));
+            // Existing test data may legitimately outrank the new fixture. Determine its rank
+            // from complete shop totals rather than assuming it always appears in the top ten.
+            const ranked = await pool.query(`WITH totals AS (
+                SELECT CASE WHEN o.customer_id IS NULL THEN 'manual:'||lower(btrim(o.company_name)) ELSE 'customer:'||o.customer_id::text END AS shop_key,
+                    max(coalesce(nullif(btrim(c.shop_name),''),nullif(btrim(o.company_name),''),'Unnamed shop')) AS shop,
+                    sum(oi.quantity) AS units
+                FROM orders o JOIN order_items oi ON oi.order_id=o.id LEFT JOIN customers c ON c.id=o.customer_id
+                WHERE lower(btrim(o.status))='completed' GROUP BY 1
+            ) SELECT shop_key,units,rank() OVER (ORDER BY units DESC,shop) AS position FROM totals`);
+            const fixture=ranked.rows.find(row=>row.shop_key==='manual:'+company.toLowerCase());
+            assert.ok(fixture && Number(fixture.units)>=2);
+            const returned=report.body.shops.find(row=>row.shop===company);
+            if(Number(fixture.position)<=10){assert.ok(returned);assert.equal(returned.topArtNumber,art);assert.equal(returned.shopTotal,Number(fixture.units));}
+            else {assert.equal(returned,undefined);assert.equal(report.body.shops.length,10);}
             assert.equal(report.body.trends.length, 8);
             // A newly completed order gets its actual timestamp; historical
             // undated rows remain untouched after migration.
@@ -352,18 +397,24 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             );
             assert.ok(complete.rows[0]?.completed_at);
         });
+        await t.test("Signup rejects unverified phone numbers and mismatched passwords",async()=>{
+            const phone=testPhone(), payload={phone,name:"Unverified",shop_name:"Test",address:"Test",password:"Password123",confirm_password:"Password123"};
+            assert.equal((await authPost("/api/auth/signup",payload)).status,400);
+            assert.equal((await authPost("/api/auth/signup",{...payload,confirm_password:"different"})).status,400);
+            assert.equal((await pool.query("SELECT 1 FROM customers WHERE phone=$1",[phone])).rowCount,0);
+        });
         await t.test("Customers can sign up by phone and cannot pick an admin role", async () => {
-            const sign = await api("POST", "/api/auth/signup", {
+            const sign = await signup({
                 phone: customerPhone, name: "Test Customer", shop_name: shopName,
                 address: "Test customer address", password: "CustomerPassword-123", role: "admin"
-            }, false);
+            }, true);
             assert.equal(sign.status, 201, JSON.stringify(sign.body));
             const dbCustomer = await pool.query("SELECT id, password_hash FROM customers WHERE phone=$1", [customerPhone]);
             customerId = dbCustomer.rows[0].id;
             assert.ok(dbCustomer.rows[0].password_hash.startsWith("$2"));
             const secondSignup = await api("POST", "/api/auth/signup", {
                 phone: customerPhone, name: "Duplicate", shop_name: shopName,
-                address: "Test", password: "CustomerPassword-123"
+                address: "Test", password: "CustomerPassword-123", confirm_password:"CustomerPassword-123"
             }, false);
             assert.equal(secondSignup.status, 409);
         });
@@ -529,11 +580,11 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             assert.equal((await customerApi("DELETE", `/api/orders/${r.body.order_id}`)).status, 401);
         });
         await t.test("Other customers cannot see someone else's order history", async () => {
-            const sign = await api("POST", "/api/auth/signup", {
+            const sign = await signup({
                 phone: otherPhone, name: "Other Customer", shop_name: "Unrelated Shop",
                 address: "Somewhere else", gst_number: "29ABCDE1234F1Z5",
                 password: "CustomerPassword-456"
-            }, false);
+            });
             assert.equal(sign.status, 201, JSON.stringify(sign.body));
             otherCustomerId = (await pool.query("SELECT id FROM customers WHERE phone=$1", [otherPhone])).rows[0].id;
             const login = await api("POST", "/api/auth/login", {
@@ -558,7 +609,7 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             assert.equal(record.phone, otherPhone);
             assert.equal(Object.hasOwn(record,"password_hash"), false);
             assert.equal(Object.hasOwn(record,"password"), false);
-            const invalidPhone = String(crypto.randomInt(1000000000,9999999999));
+            const invalidPhone = testPhone();
             const invalid = await api("POST", "/api/auth/signup", {
                 phone:invalidPhone, name:"Invalid", shop_name:"Invalid Shop",
                 address:"Test", gst_number:"123NOTGST", password:"CustomerPassword-123"
@@ -606,18 +657,18 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             }
         });
         await t.test("Signup rejects seven-character passwords and accepts eight", async () => {
-            const shortPhone = String(crypto.randomInt(1000000000,9999999999));
+            const shortPhone = testPhone();
             const short = await api("POST", "/api/auth/signup", {
                 phone:shortPhone,name:"Short Password",shop_name:"Test Shop",
                 address:"Test Address",password:"short77"
             }, false);
             assert.equal(short.status,400);
-            const phone = String(crypto.randomInt(1000000000,9999999999));
+            const phone = testPhone();
             try {
-                const created = await api("POST", "/api/auth/signup", {
+                const created = await signup({
                     phone,name:"Eight Password",shop_name:"Test Shop",
                     address:"Test Address",password:"eight888"
-                }, false);
+                });
                 assert.equal(created.status,201,JSON.stringify(created.body));
             } finally {
                 await pool.query("DELETE FROM customers WHERE phone=$1",[phone]);
@@ -752,6 +803,30 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
                 await pool.query("DELETE FROM deleted_products WHERE art_number=$1",[delArt]);
             }
         });
+        await t.test("Expired and exhausted OTP challenges cannot be verified",async()=>{
+            const phone=testPhone();
+            const sent=await authPost("/api/auth/otp/send",{phone,purpose:"signup"});
+            assert.equal(sent.status,200);
+            const cookie=sent.headers.get("set-cookie").split(";")[0];
+            const payload={phone,purpose:"signup",challenge_id:sent.body.challenge_id,otp:"654321"};
+            await pool.query("UPDATE customer_otp_challenges SET expires_at=now()-interval '1 second' WHERE id=$1",[payload.challenge_id]);
+            assert.equal((await authPost("/api/auth/otp/verify",payload,cookie)).status,400);
+            await pool.query("UPDATE customer_otp_challenges SET expires_at=now()+interval '5 minutes',attempts=5 WHERE id=$1",[payload.challenge_id]);
+            assert.equal((await authPost("/api/auth/otp/verify",payload,cookie)).status,400);
+        });
+        await t.test("Password recovery consumes OTP once and revokes old customer sessions",async()=>{
+            // Move only this fixture's signup request outside the resend cooldown.
+            await pool.query("UPDATE customer_otp_challenges SET created_at=now()-interval '61 seconds' WHERE phone=$1",[customerPhone]);
+            const proof=await otpProof(customerPhone,"reset");
+            const payload={phone:customerPhone,challenge_id:proof.challenge_id,password:"NewPassword-123",confirm_password:"NewPassword-123"};
+            assert.equal((await authPost("/api/auth/password/reset",payload)).status,400);
+            assert.equal((await authPost("/api/auth/password/reset",{...payload,confirm_password:"WrongPassword"},proof.browserCookie)).status,400);
+            assert.equal((await authPost("/api/auth/password/reset",payload,proof.browserCookie)).status,200);
+            assert.equal((await authPost("/api/auth/password/reset",payload,proof.browserCookie)).status,400);
+            assert.equal((await customerApi("GET","/api/customer/profile")).status,401);
+            assert.equal((await authPost("/api/auth/login",{username:customerPhone,password:"CustomerPassword-123"})).status,401);
+            assert.equal((await authPost("/api/auth/login",{username:"+91"+customerPhone,password:payload.password})).status,200);
+        });
     } catch (err) {
         err.message += `\nTest server output:\n${output}`;
         throw err;
@@ -765,6 +840,7 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
         // Clean up ONLY our isolated fixture, even after a failed assertion.
         // Test order IDs are located using their unique company name.
         try {
+            await pool.query("DELETE FROM customer_otp_challenges WHERE phone=ANY($1::text[])",[[...fixturePhones]]);
             // Delete customer fixture orders before the customer rows (FK restrict).
             for (const phone of [customerPhone, otherPhone]) {
                 const customers = await pool.query("SELECT id FROM customers WHERE phone=$1", [phone]);

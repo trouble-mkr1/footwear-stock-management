@@ -39,7 +39,7 @@ test("Customer signup accepts an optional validated GSTIN and directory never re
     const server = read("server/server.js");
     assert.match(read("public/signup.html"), /id="signup-gst"/);
     assert.match(read("public/js/signup.js"), /gst_number/);
-    assert.match(server, /INSERT INTO customers \(phone, name, shop_name, address, password_hash, gst_number\)/);
+    assert.match(server, /INSERT INTO customers \(phone,name,shop_name,address,password_hash,gst_number,phone_verified_at\)/);
     const start = server.indexOf('app.get("/api/admin/customers"');
     const end = server.indexOf('// Dashboard summary', start);
     assert.ok(start > server.indexOf('app.use("/api", requireAdmin)'));

@@ -27,3 +27,11 @@ loginForm.addEventListener("submit", async event => {
         loginButton.textContent = "Login";
     }
 });
+
+if (new URLSearchParams(window.location.search).get("reset") === "success") {
+    document.getElementById("login-success").textContent = "Password reset! Please log in with your new password.";
+}
+fetch("/api/auth/otp/config", {cache:"no-store"}).then(r=>r.ok?r.json():{}).then(config=>{
+    document.getElementById("signup-link").classList.toggle("hidden",config.signup!==true);
+    document.getElementById("forgot-password-link").classList.toggle("hidden",config.reset!==true);
+}).catch(()=>{});

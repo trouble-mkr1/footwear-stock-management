@@ -4,6 +4,7 @@
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Create Account | HAWA TRADERS</title>
   <link rel="stylesheet" href="/css/customer.css">
+  <link rel="stylesheet" href="/css/otp.css">
 </head>
 <body class="account-page">
   <main class="account-shell">
@@ -17,6 +18,7 @@
         <input id="signup-name" name="name" type="text" autocomplete="name" maxlength="100" required>
         <label for="signup-phone">Phone number</label>
         <input id="signup-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="24" placeholder="e.g. 9876543210" required>
+        <div id="otp-controls"></div>
         <label for="signup-shop">Shop name</label>
         <input id="signup-shop" name="shop_name" type="text" maxlength="100" required>
         <label for="signup-address">Delivery address</label>
@@ -24,16 +26,17 @@
         <label for="signup-gst">GSTIN <span class="muted">(optional)</span></label>
         <input id="signup-gst" name="gst_number" type="text" inputmode="text" maxlength="15" autocomplete="off" placeholder="e.g. 29ABCDE1234F1Z5">
         <label for="signup-password">Password <span class="muted">(at least 8 characters)</span></label>
-        <input id="signup-password" type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        <input id="signup-password" type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" required>
         <label for="signup-confirm">Confirm password</label>
-        <input id="signup-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        <input id="signup-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
         <p class="form-error" id="signup-error" role="alert"></p>
         <p class="form-success" id="signup-success" role="status"></p>
-        <button class="primary-btn" type="submit" id="signup-button">Create Account</button>
+        <button class="primary-btn" type="submit" id="signup-button" disabled>Create Account</button>
       </form>
       <p class="account-foot">Already have an account? <a href="/">Log in</a></p>
     </section>
   </main>
+  <script src="/js/customer-otp.js"></script>
   <script src="/js/signup.js"></script>
 </body>
 </html>

@@ -18,11 +18,12 @@
         <input type="text" id="username" name="username" autocomplete="username" placeholder="Username / Phone No." maxlength="100" required>
         <label for="password">Password</label>
         <input type="password" id="password" name="password" autocomplete="current-password" placeholder="Enter password" required>
+        <a id="forgot-password-link" class="hidden" href="/forgot-password">Forgot password? (Customers)</a>
         <p class="form-success" id="login-success" role="status"></p>
         <p class="form-error" id="login-error" role="alert"></p>
         <button type="submit" id="login-button" class="primary-btn">Login</button>
       </form>
-      <p class="account-foot">New to HAWA TRADERS? <a href="/signup">Create an account</a></p>
+      <p id="signup-link" class="account-foot hidden">New to HAWA TRADERS? <a href="/signup">Create an account</a></p>
     </section>
   </main>
   <script src="/js/login.js"></script>

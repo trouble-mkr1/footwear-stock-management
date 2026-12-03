@@ -15,7 +15,10 @@ const bcrypt = require("bcryptjs");
 const staffAuth = createStaffAuth({ pool, bcrypt });
 const { rateLimit } = require("express-rate-limit");
 
+const { indianPhone, validPassword, createCustomerOtp } = require("./customer-otp");
+const customerOtp = createCustomerOtp({ pool, bcrypt });
 const app = express();
+app.disable("x-powered-by");
 
 const publicDir = path.join(__dirname, "../public");
 
@@ -314,7 +317,23 @@ async function restoreOrderStock(client, orderId) {
 }
 
 
+app.use((req,res,next) => {
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("X-Frame-Options", "DENY");
+    res.set("Referrer-Policy", "same-origin");
+    if (process.env.NODE_ENV === "production") res.set("Strict-Transport-Security", "max-age=86400");
+    // Reject cross-site browser mutations, including multipart uploads. Non-browser tools can omit Origin.
+    if (!["GET","HEAD","OPTIONS"].includes(req.method)) {
+        const origin=req.get("Origin");
+        const expected=process.env.PUBLIC_ORIGIN || `${req.protocol}://${req.get("host")}`;
+        if (req.get("Sec-Fetch-Site") === "cross-site" || (origin && origin !== expected)) {
+            return res.status(403).json({error:"Cross-site request rejected."});
+        }
+    }
+    next();
+});
 app.use(express.json({ limit: "100kb" }));
+app.use("/api/auth", (req,res,next)=>{res.set("Cache-Control","no-store");next();});
 
 // Serve public assets
 app.use("/css", express.static(path.join(publicDir, "css")));
@@ -394,9 +413,16 @@ app.use(session({
 // Disabling/resetting staff revokes their old sessions on every device.
 const requireAdmin = staffAuth.confirmSession;
 
-function requireCustomer(req, res, next) {
-    if (req.session?.role === "customer" && Number.isSafeInteger(req.session.customerId)) return next();
-    return res.status(401).json({ error: "Please log in to your customer account." });
+async function requireCustomer(req, res, next) {
+    if (req.session?.role !== "customer" || !Number.isSafeInteger(req.session.customerId))
+        return res.status(401).json({ error: "Please log in to your customer account." });
+    try {
+        const r = await pool.query("SELECT auth_version FROM customers WHERE id=$1",[req.session.customerId]);
+        if (!r.rowCount || Number(r.rows[0].auth_version) !== req.session.customerVersion) {
+            return res.status(401).json({error:"Your session has expired. Please log in again."});
+        }
+        next();
+    } catch(e) { res.status(503).json({error:"Unable to verify your account."}); }
 }
 
 // Only a customer's account can access the customer API; admin APIs stay
@@ -446,6 +472,7 @@ function startLoginSession(req, res, identity) {
             req.session.isAdmin = false;
             req.session.customerId = identity.customerId;
             req.session.customerName = identity.customerName;
+            req.session.customerVersion = Number(identity.authVersion);
         }
         req.session.save(saveError => {
             if (saveError) {
@@ -489,18 +516,18 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
                 adminRole: admin.role
             });
         }
-        const phone = normalizePhone(username);
+        const phone = indianPhone(username) || normalizePhone(username);
         if (!phone) return res.status(401).json({ error: "Invalid login credentials." });
         const result = await pool.query(
-            `SELECT id, name, password_hash FROM customers
-             WHERE regexp_replace(phone, '[^0-9]', '', 'g') = $1`, [phone]
+            `SELECT id, name, password_hash, auth_version FROM customers
+             WHERE regexp_replace(phone, '[^0-9]', '', 'g') IN ($1,$2)`, [phone, indianPhone(username) ? `91${phone}` : phone]
         );
         if (result.rows.length !== 1) return res.status(401).json({ error: "Invalid login credentials." });
         const customer = result.rows[0];
         const matches = await bcrypt.compare(password, customer.password_hash);
         if (!matches) return res.status(401).json({ error: "Invalid login credentials." });
         return startLoginSession(req, res, {
-            role: "customer", customerId: Number(customer.id), customerName: customer.name
+            role: "customer", customerId: Number(customer.id), customerName: customer.name, authVersion: customer.auth_version
         });
     } catch (error) {
         console.error("Login error:", error);
@@ -508,14 +535,16 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
     }
 });
 
+customerOtp.registerRoutes(app);
+
 // Signup is for customers; role cannot be selected in the request.
 app.post("/api/auth/signup", signupLimiter, async (req, res) => {
-    if (process.env.CUSTOMER_SIGNUP_ENABLED === "false")
+    if (!customerOtp.signupEnabled())
         return res.status(403).json({ error: "Customer registration will be available soon." });
     const name = cleanText(req.body?.name, 100);
     const shopName = cleanText(req.body?.shop_name, 100);
     const address = cleanText(req.body?.address, 1000);
-    const phone = normalizePhone(req.body?.phone);
+    const phone = indianPhone(req.body?.phone);
     const password = typeof req.body?.password === "string" ? req.body.password : "";
     const gst = String(req.body?.gst_number ?? "").trim().toUpperCase();
     if (gst && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(gst)) {
@@ -527,21 +556,23 @@ app.post("/api/auth/signup", signupLimiter, async (req, res) => {
     if (phone === process.env.ADMIN_USERNAME) {
         return res.status(400).json({ error: "This phone number cannot be registered." });
     }
-    if (password.length < 8 || password.length > 128) {
-        return res.status(400).json({ error: "Password must contain at least 8 characters (maximum 128)." });
+    if (password.length < 8 || !validPassword(password) || password !== req.body?.confirm_password) {
+        return res.status(400).json({ error: "Enter matching passwords of at least 8 characters (maximum 72 UTF-8 bytes)." });
     }
     try {
-        const hash = await bcrypt.hash(password, 12);
-        await pool.query(
-            `INSERT INTO customers (phone, name, shop_name, address, password_hash, gst_number)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
-            [phone, name, shopName, address, hash, gst || null]
-        );
+        await customerOtp.transaction(async client => {
+            // Serialize equivalent +91 / local-number registrations.
+            await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 9123))",[phone]);
+            if (await customerOtp.anyCustomer(client,phone)) throw Object.assign(new Error("This phone number is already registered."),{statusCode:409});
+            await customerOtp.consume(client,req,"signup",phone);
+            const hash=await bcrypt.hash(password,12);
+            await client.query(`INSERT INTO customers (phone,name,shop_name,address,password_hash,gst_number,phone_verified_at)
+                VALUES ($1,$2,$3,$4,$5,$6,now())`,[phone,name,shopName,address,hash,gst || null]);
+        });
         return res.status(201).json({ message: "Account created. You can now log in." });
     } catch (error) {
         if (error.code === "23505") return res.status(409).json({ error: "This phone number is already registered." });
-        console.error("Customer signup error:", error);
-        return res.status(500).json({ error: "Unable to create account. Please try again." });
+        return customerOtp.respondError(res,error);
     }
 });
 
@@ -607,14 +638,23 @@ app.get("/billing.html", (req, res) => {
 // Serve customer-specific pages only to the appropriate role.
 app.get("/signup", (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (process.env.CUSTOMER_SIGNUP_ENABLED === "false") return res.redirect("/");
+    if (!customerOtp.signupEnabled()) return res.redirect("/");
     if (req.session?.isAdmin || req.session?.role === "customer") return res.redirect("/");
     return res.sendFile(path.join(publicDir, "signup.html"));
 });
-app.get("/customer", (req, res) => {
+app.get("/forgot-password", (req,res) => {
     res.set("Cache-Control", "no-store");
-    if (req.session?.role === "customer") return res.sendFile(path.join(publicDir, "customer.html"));
-    return res.redirect("/");
+    if (!customerOtp.configured()) return res.redirect("/");
+    return res.sendFile(path.join(publicDir,"forgot-password.html"));
+});
+app.get("/customer", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (req.session?.role !== "customer") return res.redirect("/");
+    try {
+        const r=await pool.query("SELECT auth_version FROM customers WHERE id=$1",[req.session.customerId]);
+        if (r.rowCount && Number(r.rows[0].auth_version)===req.session.customerVersion) return res.sendFile(path.join(publicDir,"customer.html"));
+        return req.session.destroy(()=>res.redirect("/"));
+    } catch(e) { return res.status(503).send("Unable to verify your account. Please try again."); }
 });
 
 app.get("/test-db", requireAdmin, async (req, res) => {

@@ -1,0 +1,8 @@
+.otp-controls {display:grid;gap:9px;margin:0 0 10px;padding:13px;border:1px solid #c6dafa;border-radius:10px;background:#f2f7ff;}
+.otp-controls[hidden], .otp-stage[hidden], .otp-passwords[hidden] {display:none!important;}
+.otp-controls .outline-btn {width:100%;}
+.otp-controls button:disabled {opacity:.55;cursor:not-allowed;}
+.otp-stage,.otp-passwords {display:grid;gap:8px;}
+.otp-controls p {margin:0;}
+.otp-controls input {margin:0;}
+.otp-code {letter-spacing:.18em;font-variant-numeric:tabular-nums;}
