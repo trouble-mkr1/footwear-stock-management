@@ -51,7 +51,8 @@ test('Customer catalogue is still not exposing stock quantity', () => {
     const start = js.indexOf('app.get("/api/customer/products"');
     const end = js.indexOf('function customerOrderStatus',start);
     const route = js.slice(start,end);
-    assert.doesNotMatch(route, /s\.quantity|row\.quantity|quantity:\s*row\./);
+    assert.match(route, /s\.quantity > 0/);
+    assert.doesNotMatch(route.replace("AND s.quantity > 0", ""), /s\.quantity|row\.quantity|quantity:\s*row\./);
     assert.match(route, /p\.brand/);
     assert.match(route, /pt\.tag/);
 });

@@ -1,5 +1,7 @@
 "use strict";
 
+const { groupInvoiceItems } = require("../public/js/invoice-groups");
+
 // Dependency-free, server-side PDF invoice. Uses the standard PDF Helvetica fonts,
 // so hosts need no Chromium installation, third-party PDF package, or font files.
 // The standard fonts support Latin characters; unsupported symbols are replaced.
@@ -57,6 +59,13 @@ function wrap(value, maxChars, maxLines = 3) {
 
 function buildInvoicePdf(order) {
     validInvoice(order);
+    let grouped;
+    try {
+        grouped = groupInvoiceItems(order.items);
+    } catch (error) {
+        error.statusCode = 409;
+        throw error;
+    }
     const pages = [];
     let commands = [];
     let y = 0;
@@ -67,8 +76,8 @@ function buildInvoicePdf(order) {
     const line = (x1, y1, x2, y2) => add(`0.79 0.84 0.92 RG 0.8 w ${x1} ${y1} m ${x2} ${y2} l S`);
     const rect = (x, by, w, h, colour) => add(`${colour} rg ${x} ${by} ${w} ${h} re f`);
     const headings = [
-        [48, "Art No."], [164, "Colour"], [246, "Size"], [282, "Qty"],
-        [320, "MRP"], [396, "Unit Price"], [478, "Amount"]
+        [48, "Art No."], [151, "Colour"], [231, "Size / Qty"],
+        [363, "MRP"], [425, "Unit Price"], [489, "Amount"]
     ];
     const tableHeader = () => {
         rect(LEFT, y - 12, RIGHT - LEFT, 27, "0.90 0.94 0.99");
@@ -109,33 +118,83 @@ function buildInvoicePdf(order) {
     };
 
     startPage();
-    let totalPaise = 0;
-    for (let i = 0; i < order.items.length; i++) {
-        const item = order.items[i];
-        const qty = Number(item.quantity);
-        const unitPaise = Math.round(Number(item.unit_price) * 100);
-        const mrpPaise = item.mrp == null || item.mrp === "" ? null : Math.round(Number(item.mrp) * 100);
-        const amountPaise = unitPaise * qty;
-        totalPaise += amountPaise;
-        const artLines = wrap(item.art_number, 16, 4);
-        const colourLines = wrap(item.colour, 13, 4);
-        const rowHeight = Math.max(30, 14 + 13 * Math.max(artLines.length, colourLines.length));
-        if (y - rowHeight < 112) { finishPage(); startPage(true); }
-        if (i % 2 === 1) rect(LEFT, y - rowHeight + 5, RIGHT - LEFT, rowHeight, "0.975 0.983 0.998");
-        for (let n = 0; n < artLines.length; n++) text(48, y - 9 - n * 13, artLines[n], 9);
-        for (let n = 0; n < colourLines.length; n++) text(164, y - 9 - n * 13, colourLines[n], 9);
-        text(246, y - 9, item.size, 9);
-        text(282, y - 9, qty, 9);
-        text(319, y - 9, mrpPaise == null ? "-" : money(mrpPaise).replace("Rs. ", ""), 9);
-        text(395, y - 9, money(unitPaise).replace("Rs. ", ""), 9);
-        text(474, y - 9, money(amountPaise).replace("Rs. ", ""), 9);
-        y -= rowHeight;
-        line(LEFT, y + 2, RIGHT, y + 2);
+    // Each size and quantity are stacked like the printed order grid.
+    // Lay out as many columns as fit, then wrap the remaining pairs.
+    const PAIR_WIDTH = 126;
+    function pairRows(sizes) {
+        const rows = [];
+        let row = [];
+        let used = 0;
+
+        for (const entry of sizes) {
+            const digits = Math.max(String(entry.size).length, String(entry.quantity).length);
+            const width = Math.min(60, Math.max(22, digits * 5.4 + 5));
+            if (row.length && used + width > PAIR_WIDTH) {
+                rows.push(row);
+                row = [];
+                used = 0;
+            }
+            row.push({ ...entry, x: 231 + used, width });
+            used += width + 3;
+        }
+        if (row.length) rows.push(row);
+        return rows;
+    }
+
+    function fitText(x, baseline, value, width) {
+        const str = normalText(value);
+        const size = Math.min(9, width / Math.max(1, str.length * 0.60));
+        text(x, baseline, str, size);
+    }
+
+    let rowNumber = 0;
+    for (const item of grouped.rows) {
+        const artLines = wrap(item.art_number, 17, 5);
+        const colourLines = wrap(item.colour, 13, 5);
+        const sizes = pairRows(item.sizes);
+        for (let offset = 0; offset < sizes.length; offset += 16) {
+            const chunk = sizes.slice(offset, offset + 16);
+            const rowHeight = 8 + Math.max(13 * artLines.length, 13 * colourLines.length, 24 * chunk.length);
+            if (y - rowHeight < 112) {
+                finishPage();
+                startPage(true);
+            }
+            if (rowNumber++ % 2 === 1) {
+                rect(LEFT, y - rowHeight + 5, RIGHT - LEFT, rowHeight, "0.975 0.983 0.998");
+            }
+            for (let n = 0; n < artLines.length; n++) {
+                fitText(48, y - 8 - n * 13, artLines[n], 98);
+            }
+            for (let n = 0; n < colourLines.length; n++) {
+                fitText(151, y - 8 - n * 13, colourLines[n], 75);
+            }
+            for (let n = 0; n < chunk.length; n++) {
+                const baseline = y - 8 - n * 24;
+                for (const pair of chunk[n]) {
+                    const sizeText = String(pair.size);
+                    const quantityText = String(pair.quantity);
+                    const font = Math.min(9, (pair.width - 4) /
+                        (Math.max(sizeText.length, quantityText.length) * 0.60));
+                    const center = value => pair.x + (pair.width - value.length * font * 0.556) / 2;
+                    text(center(sizeText), baseline, sizeText, font, true);
+                    line(pair.x + 2, baseline - 3, pair.x + pair.width - 2, baseline - 3);
+                    text(center(quantityText), baseline - 13, quantityText, font);
+                }
+            }
+            fitText(363, y - 8, item.mrpPaise == null ? "-" : money(item.mrpPaise).replace("Rs. ", ""), 57);
+            fitText(425, y - 8, money(item.unitPaise).replace("Rs. ", ""), 59);
+            // The grouped amount appears once, even when its sizes span pages.
+            if (offset === 0) {
+                fitText(489, y - 8, money(item.amountPaise).replace("Rs. ", ""), 59);
+            }
+            y -= rowHeight;
+            line(LEFT, y + 2, RIGHT, y + 2);
+        }
     }
     if (y < 111) { finishPage(); startPage(true); }
     rect(LEFT, y - 44, RIGHT - LEFT, 38, "0.90 0.94 0.99");
     text(324, y - 31, "TOTAL", 12, true, "0.04 0.30 0.70");
-    text(400, y - 31, money(totalPaise), 12, true, "0.04 0.30 0.70");
+    text(400, y - 31, money(grouped.totalPaise), 12, true, "0.04 0.30 0.70");
     finishPage();
 
     // Assemble valid PDF 1.4 objects and cross-reference offsets.

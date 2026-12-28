@@ -10,6 +10,8 @@
     const mobileCartToggle = byId("mobile-cart-toggle");
     const cartBackdrop = byId("customer-cart-backdrop");
     let cartOpen = false;
+    let navigation;
+    let displayedProduct = null;
 
     function setCartOpen(open) {
         cartOpen = Boolean(open) && window.matchMedia("(max-width: 970px)").matches;
@@ -44,7 +46,11 @@
         return el;
     }
     const money = amount => `₹${Number(amount || 0).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
-    function showPage(page) {
+    function showPage(page, replace = false) {
+        return navigation.go({ page }, replace);
+    }
+
+    function displayPage(page) {
         const products = page === "products";
         if (!products) setCartOpen(false);
         productsPage.classList.toggle("hidden", !products);
@@ -59,7 +65,6 @@
             productsTab.removeAttribute("aria-current");
             loadOrders();
         }
-        window.scrollTo({ top: 0, behavior: "smooth" });
     }
     async function api(route, options = {}) {
         const response = await fetch(route, options);
@@ -126,6 +131,7 @@
                 const button = node("button", "inventory-update-link", `Art No: ${product.art_number}`);
                 button.type = "button";
                 button.addEventListener("click", () => {
+                    showPage("products");
                     state.brand = "";
                     byId("customer-search").value = product.art_number;
                     renderBrandFilters();
@@ -151,104 +157,253 @@
             return;
         }
         for (const product of products) {
-            const card = node("article", "product-card");
-            const picture = node("img", "product-image");
-            picture.alt = `Footwear art number ${product.art_number}`;
-            picture.loading = "lazy";
-            const fallback = node("div", "product-image-fallback", "Footwear");
-            function updatePicture(variant) {
-                const src = imageFor(variant);
-                if (!src) { picture.remove(); if (!fallback.isConnected) card.prepend(fallback); return; }
-                fallback.remove();
-                picture.src = src;
-                if (!picture.isConnected) card.prepend(picture);
-            }
-            picture.addEventListener("error", () => {
-                picture.remove();
-                if (!fallback.isConnected) card.prepend(fallback);
-            });
+            const card = node("button", "product-card customer-photo-card");
+            card.type = "button";
+            card.setAttribute("aria-label", `View art number ${product.art_number}`);
+            const variant = product.variants?.find(v => v.sizes?.length && imageFor(v))
+                || product.variants?.find(v => imageFor(v));
+            card.appendChild(productPicture(variant, `Footwear art number ${product.art_number}`));
+
             const body = node("div", "product-card-body");
-            const header = node("div", "product-card-header");
-            const pricing = node("div", "customer-pricing");
-            pricing.appendChild(node("span", "price", `Unit: ${money(product.price)}`));
-            if (product.mrp !== null && product.mrp !== undefined && product.mrp !== '' && Number(product.mrp) > 0) {
-                pricing.appendChild(node("span", "customer-mrp", `MRP: ${money(product.mrp)}`));
+            body.appendChild(node("h3", "", `Art No: ${product.art_number}`));
+            body.appendChild(productPricing(product));
+            appendSalesBadges(body, product);
+            card.appendChild(body);
+            card.addEventListener("click", () => openProduct(product));
+            list.appendChild(card);
+        }
+    }
+
+    function productPicture(variant, alt, className = "product-image") {
+        const picture = node("div", "customer-picture-frame");
+        const src = imageFor(variant);
+        const fallback = node("div", "product-image-fallback", "Photo unavailable");
+        if (!src) {
+            picture.appendChild(fallback);
+            return picture;
+        }
+
+        const image = node("img", className);
+        image.alt = alt;
+        image.loading = className === "product-image" ? "lazy" : "eager";
+        image.addEventListener("error", () => image.replaceWith(fallback), { once: true });
+        image.src = src;
+        picture.appendChild(image);
+        return picture;
+    }
+
+    function productPricing(product) {
+        const pricing = node("div", "customer-pricing");
+        pricing.appendChild(node("span", "price", `Unit: ${money(product.price)}`));
+        if (product.mrp != null && product.mrp !== "" && Number(product.mrp) > 0) {
+            pricing.appendChild(node("span", "customer-mrp", `MRP: ${money(product.mrp)}`));
+        }
+        return pricing;
+    }
+
+    function appendSalesBadges(body, product) {
+        const badges = node("div", "customer-sales-badges");
+        if (product.top_seller === true) badges.appendChild(node("span", "customer-popular-badge", "Top Seller"));
+        if (product.trending === true) badges.appendChild(node("span", "customer-popular-badge customer-trending-badge", "Trending · 30 days"));
+        if (product.popular === true) badges.appendChild(node("span", "customer-popular-badge", "Popular with shops"));
+        if (badges.childElementCount) body.appendChild(badges);
+    }
+
+    function showCatalogue() {
+        displayedProduct = null;
+        productsPage.classList.remove("showing-product");
+        byId("customer-catalogue-list").classList.remove("hidden");
+        byId("customer-product-detail").classList.add("hidden");
+        byId("customer-product-detail").replaceChildren();
+        byId("customer-products-title").textContent = "Products";
+    }
+
+    function customerRouteFromURL() {
+        const params = new URLSearchParams(location.hash.slice(1));
+        const art = params.get("product");
+        const route = art ? { page: "product", art }
+            : { page: params.get("view") === "orders" ? "orders" : "products" };
+        if (params.get("cart") === "1" && route.page !== "orders") route.cart = true;
+        return route;
+    }
+
+    function customerRouteURL(route) {
+        const params = new URLSearchParams();
+        if (route.page === "product") params.set("product", route.art);
+        else params.set("view", route.page);
+        if (route.cart) params.set("cart", "1");
+        return location.pathname + location.search + "#" + params.toString();
+    }
+
+    function openProduct(product) {
+        navigation.go({ page: "product", art: product.art_number });
+    }
+
+    function openCart() {
+        if (!window.matchMedia("(max-width: 970px)").matches) return;
+        const route = navigation.current();
+        if (route.page !== "orders") navigation.go({ ...route, cart: true });
+    }
+
+    function closeCart() {
+        const route = navigation.current();
+        if (route.cart) {
+            const { cart, ...base } = route;
+            navigation.backTo(base);
+        } else {
+            setCartOpen(false);
+        }
+    }
+
+    function renderStoreRoute(route) {
+        document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+        if (route.page === "orders") {
+            showCatalogue();
+            displayPage("orders");
+            window.scrollTo({ top: 0 });
+            return;
+        }
+
+        displayPage("products");
+        const product = route.page === "product" && findProduct(route.art);
+        if (product) {
+            // Opening or closing the mobile cart must not erase an in-progress
+            // product matrix. Rebuild only when navigating to another product.
+            if (displayedProduct !== product) {
+                renderProductDetail(product);
+                window.scrollTo({ top: 0 });
             }
-            header.append(node("h3", "", `Art No: ${product.art_number}`), pricing);
-            body.append(header);
-            const badges = node("div", "customer-sales-badges");
-            if (product.top_seller === true) badges.appendChild(node("span", "customer-popular-badge", "Top Seller"));
-            if (product.trending === true) badges.appendChild(node("span", "customer-popular-badge customer-trending-badge", "Trending · 30 days"));
-            if (product.popular === true) badges.appendChild(node("span", "customer-popular-badge", "Popular with shops"));
-            if (badges.childElementCount) body.appendChild(badges);
-            if (product.brand) body.append(node("p", "muted", `Brand: ${product.brand}`));
-            if (Array.isArray(product.tags) && product.tags.length) {
-                const chips = node('div', 'customer-tags');
-                for (const tag of product.tags) chips.appendChild(node('span', 'customer-tag', tag));
-                body.appendChild(chips);
+        } else {
+            if (displayedProduct) window.scrollTo({ top: 0 });
+            showCatalogue();
+        }
+
+        if (route.cart && window.matchMedia("(max-width: 970px)").matches) {
+            setCartOpen(true);
+        } else {
+            setCartOpen(false);
+        }
+
+        if (route.page === "product" && !product) {
+            return { page: "products", ...(route.cart ? { cart: true } : {}) };
+        }
+    }
+
+    function renderProductDetail(product) {
+        const detail = byId("customer-product-detail");
+        displayedProduct = product;
+        productsPage.classList.add("showing-product");
+        byId("customer-catalogue-list").classList.add("hidden");
+        detail.classList.remove("hidden");
+        detail.replaceChildren();
+        byId("customer-products-title").textContent = "Product Details";
+
+        const back = node("button", "outline-btn customer-detail-back", "← Back to Products");
+        back.type = "button";
+        back.addEventListener("click", () => {
+            navigation.backTo({ page: "products" });
+        });
+
+        const heading = node("div", "customer-detail-heading");
+        heading.append(node("h2", "", `Art No: ${product.art_number}`), productPricing(product));
+        const colours = node("div", "customer-detail-colours");
+        colours.setAttribute("role", "group");
+        colours.setAttribute("aria-label", "Product colours");
+        const pictureBox = node("div", "customer-detail-picture");
+        const panel = node("div", "customer-detail-order");
+        const selectedLabel = node("h3");
+        const grid = node("div", "customer-detail-grid");
+        const note = node("p", "muted", "Enter quantities by size. Switch colours to add more sizes, then tap Add to Order once. Blank or zero quantities are ignored.");
+        const add = node("button", "primary-btn customer-detail-add", "Add to Order");
+        add.type = "button";
+        const variants = product.variants || [];
+        const drafts = new Map();
+        let selected = null;
+
+        function saveCurrentGrid() {
+            if (!selected) return;
+            const entries = OrderSizeGrid.read(grid, () => 1000);
+            drafts.set(selected.colour, Object.fromEntries(entries.map(item => [item.size, item.quantity])));
+        }
+
+        function selectColour(variant) {
+            if (selected === variant) return;
+            try {
+                saveCurrentGrid();
+            } catch (error) {
+                HawaUI.toast(error.message, "warning");
+                return;
             }
-            const variantField = node("div", "field");
-            const variantLabel = node("label", "", "Colour");
-            const variants = node("select");
-            for (const variant of product.variants || []) {
-                const option = node("option", "", variant.colour);
-                option.value = variant.colour;
-                variants.appendChild(option);
+            selected = variant;
+            for (const button of colours.children) {
+                button.setAttribute("aria-pressed", String(button.dataset.colour === variant.colour));
             }
-            variantLabel.append(variants); variantField.append(variantLabel);
-            const fields = node("div", "row-fields");
-            const sizeField = node("div", "field");
-            const sizeLabel = node("label", "", "Size");
-            const sizes = node("select");
-            sizeLabel.appendChild(sizes); sizeField.appendChild(sizeLabel);
-            const qtyField = node("div", "field");
-            const qtyLabel = node("label", "", "Quantity");
-            const quantity = node("input");
-            quantity.type = "number"; quantity.min = "1"; quantity.max = "1000"; quantity.step = "1"; quantity.value = "1";
-            qtyLabel.appendChild(quantity); qtyField.appendChild(qtyLabel);
-            fields.append(sizeField, qtyField);
-            const addButton = node("button", "primary-btn", "Add to Order");
-            addButton.type = "button";
-            function updateVariant() {
-                const selected = (product.variants || []).find(v => v.colour === variants.value);
-                sizes.replaceChildren();
-                for (const size of selected?.sizes || []) {
-                    const option = node("option", "", size);
-                    option.value = String(size);
-                    sizes.appendChild(option);
-                }
-                addButton.disabled = sizes.options.length === 0;
-                updatePicture(selected);
-            }
-            variants.addEventListener("change", updateVariant);
-            addButton.addEventListener("click", () => {
-                const qty = Number(quantity.value);
-                if (!Number.isInteger(qty) || qty < 1 || qty > 1000 || !sizes.value) {
-                    HawaUI.alert("Enter a valid quantity (1–1000) and select a size.");
-                    return;
-                }
-                const art = product.art_number, colour = variants.value, size = Number(sizes.value);
-                const existing = state.cart.find(i => i.art_number === art && i.colour === colour && i.size === size && String(i.generation_id) === String(product.generation_id));
-                if (existing) {
-                    if (existing.quantity + qty > 1000) {
-                        HawaUI.alert("Please limit each item to 1,000 pairs."); return;
+            selectedLabel.textContent = `${variant.colour} · Sizes / Quantities`;
+            pictureBox.replaceChildren(productPicture(
+                variant, `Footwear art ${product.art_number} in ${variant.colour}`, "customer-detail-image"
+            ));
+            OrderSizeGrid.create(grid, variant.sizes || [], {
+                values: drafts.get(variant.colour) || {},
+                maxForSize: () => 1000,
+                label: `Sizes for ${product.art_number} – ${variant.colour}`
+            });
+        }
+
+        for (const variant of variants) {
+            const button = node("button", "customer-colour-tab", variant.colour);
+            button.type = "button";
+            button.dataset.colour = variant.colour;
+            button.setAttribute("aria-pressed", "false");
+            button.addEventListener("click", () => selectColour(variant));
+            colours.appendChild(button);
+        }
+
+        add.disabled = !variants.some(variant => variant.sizes?.length);
+        add.addEventListener("click", () => {
+            try {
+                saveCurrentGrid();
+                const additions = [];
+                for (const variant of variants) {
+                    for (const entry of OrderSizeGrid.readValues(drafts.get(variant.colour) || {}, () => 1000)) {
+                        additions.push({
+                            art_number: product.art_number,
+                            colour: variant.colour,
+                            size: entry.size,
+                            quantity: entry.quantity,
+                            generation_id: product.generation_id
+                        });
                     }
-                    existing.quantity += qty;
-                } else {
-                    if (state.cart.length >= 30) {
-                        HawaUI.alert("Maximum 30 items in one order."); return;
-                    }
-                    state.cart.push({art_number: art, colour, size, quantity: qty, generation_id: product.generation_id});
                 }
-                clearStockIssue({ art_number: art, colour, size });
+
+                if (!additions.length) throw new Error("Enter at least one quantity.");
+                state.cart = OrderSizeGrid.mergeCustomerCart(state.cart, additions);
+                for (const item of additions) clearStockIssue(item);
+                drafts.clear();
+                OrderSizeGrid.create(grid, selected.sizes || [], {
+                    maxForSize: () => 1000,
+                    label: `Sizes for ${product.art_number} – ${selected.colour}`
+                });
                 renderCart();
                 HawaUI.toast("Added to your order.");
-            });
-            body.append(variantField, fields, addButton);
-            card.appendChild(body);
-            list.appendChild(card);
-            updateVariant();
+            } catch (error) {
+                HawaUI.alert(error.message);
+            }
+        });
+
+        panel.append(selectedLabel, grid, note, add);
+        const content = node("div", "customer-detail-content");
+        content.append(pictureBox, panel);
+        detail.append(back, heading, colours, content);
+        if (product.brand) detail.appendChild(node("p", "muted", `Brand: ${product.brand}`));
+        if (Array.isArray(product.tags) && product.tags.length) {
+            const tags = node("div", "customer-tags");
+            for (const tag of product.tags) tags.appendChild(node("span", "customer-tag", tag));
+            detail.appendChild(tags);
         }
+        const first = variants.find(variant => variant.sizes?.length) || variants[0];
+        if (first) selectColour(first);
+        else selectedLabel.textContent = "No colours currently available.";
+        detail.focus({ preventScroll: true });
     }
 
     function renderCart() {
@@ -329,7 +484,16 @@
             renderCart();
             setCartOpen(false);
             HawaUI.toast(`Order #${result.order_id} placed successfully.`);
-            showPage("orders");
+            showPage("orders", Boolean(navigation.current().cart));
+            // Refresh the catalogue after checkout so newly sold-out sizes disappear.
+            try {
+                state.products = await api("/api/customer/products");
+                renderInventoryUpdates();
+                renderBrandFilters();
+                renderProducts();
+            } catch (error) {
+                console.error("Unable to refresh catalogue after checkout:", error);
+            }
         } catch (error) {
             const issues = Array.isArray(error.issues) && error.issues.length
                 ? error.issues
@@ -338,7 +502,7 @@
                 (issue.code === "INSUFFICIENT_STOCK" || issue.code === "ITEM_UNAVAILABLE") && issue.item)) {
                 state.stockIssues = issues.map(issue => ({ item: issue.item, message: issue.message || error.message }));
                 renderCart();
-                setCartOpen(true);
+                openCart();
                 byId("cart-stock-error").focus();
             } else {
                 await HawaUI.alert(error.message, {title: "Unable to place order"});
@@ -389,7 +553,7 @@
                     renderCart();
                     showPage("products");
                     if (window.matchMedia("(max-width: 970px)").matches) {
-                        setCartOpen(true);
+                        openCart();
                     } else {
                         byId("customer-cart-panel").scrollIntoView({behavior: "smooth", block: "start"});
                     }
@@ -513,23 +677,28 @@
         });
         byId("customer-profile-close").addEventListener("click", () => byId("customer-profile-dialog").close());
         byId("customer-profile-form").addEventListener("submit", saveProfile);
+        document.querySelector(".customer-header .brand").addEventListener("click", event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            showPage("products");
+        });
         productsTab.addEventListener("click", () => showPage("products"));
         ordersTab.addEventListener("click", () => showPage("orders"));
         byId("customer-search").addEventListener("input", renderProducts);
         byId("place-order-button").addEventListener("click", placeOrder);
-        mobileCartToggle.addEventListener("click", () => setCartOpen(true));
-        cartBackdrop.addEventListener("click", () => setCartOpen(false));
+        mobileCartToggle.addEventListener("click", openCart);
+        cartBackdrop.addEventListener("click", closeCart);
         byId("close-cart-button").addEventListener("click", () => {
-            setCartOpen(false);
+            closeCart();
             mobileCartToggle.focus();
         });
         document.addEventListener("keydown", event => {
             if (event.key === "Escape" && cartOpen) {
-                setCartOpen(false);
+                closeCart();
                 mobileCartToggle.focus();
             }
         });
-        window.matchMedia("(max-width: 970px)").addEventListener("change", () => setCartOpen(false));
+        window.matchMedia("(max-width: 970px)").addEventListener("change", closeCart);
         byId("refresh-orders").addEventListener("click", loadOrders);
         byId("contact-button").addEventListener("click", contact);
         byId("contact-close").addEventListener("click", () => byId("customer-contact-dialog").close());
@@ -549,9 +718,23 @@
             renderBrandFilters();
             renderProducts();
             renderCart();
+            await navigation.restore();
         } catch (error) {
             byId("customer-products").replaceChildren(node("p", "empty-state", error.message));
         }
     }
+    navigation = HawaNavigation.create({
+        scope: "customer",
+        initial: customerRouteFromURL(),
+        url: customerRouteURL,
+        render: renderStoreRoute,
+        confirmExit: () => HawaUI.confirm(
+            state.cart.length
+                ? "Leave HAWA TRADERS? Your unsubmitted order will be lost."
+                : "Leave HAWA TRADERS?",
+            { title: "Leave website?", confirmText: "Leave", cancelText: "Stay" }
+        ),
+        onError: error => HawaUI.toast(error.message, "warning")
+    });
     boot();
 })();

@@ -35,7 +35,8 @@ test('Customer product card displays price and MRP without quantities', () => {
     assert.match(s, /MRP:.*money\(product\.mrp\)/);
     const backend=read('server/server.js');
     const route = backend.slice(backend.indexOf('app.get("/api/customer/products"'), backend.indexOf('function customerOrderStatus'));
-    assert.doesNotMatch(route, /row\.quantity|s\.quantity/);
+    assert.match(route, /s\.quantity > 0/);
+    assert.doesNotMatch(route.replace("AND s.quantity > 0", ""), /row\.quantity|s\.quantity/);
 });
 test('Updated JavaScript syntax and local HTML structure', () => {
     for(const rel of ['public/js/script.js','public/js/customer.js','public/js/inventory-matrix.js','server/server.js']) {

@@ -445,6 +445,7 @@ test("Order API lifecycle against an isolated PostgreSQL test database", { timeo
             assert.equal((await customerApi("GET", "/api/dashboard")).status, 401);
             assert.equal((await api("GET", "/api/customer/products")).status, 401,
                 "Admin must not be treated as customer");
+            await pool.query("INSERT INTO stock (variant_id, size, quantity) VALUES ($1, 12, 0)", [variantId]);
             const products = await customerApi("GET", "/api/customer/products");
             assert.equal(products.status, 200, JSON.stringify(products.body));
             const testProduct = products.body.find(p => p.art_number === art);

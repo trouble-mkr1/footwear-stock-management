@@ -108,6 +108,7 @@ openButton.addEventListener("click", () => {
     const product = allProducts.find(p => p.art_number === art);
     if (!product) { HawaUI.alert("Please refresh Products and try again."); return; }
     editedArt = art;
+    page.dataset.artNumber = art;
     editedGeneration = product.generation_id;
     byId("edit-product-art").value = art;
     byId("edit-product-brand").value = product.brand || "";
@@ -122,7 +123,7 @@ openButton.addEventListener("click", () => {
     updateActiveNav(productButton);
 });
 function cancel() {
-    returnToProduct(allProducts.find(p => p.art_number === editedArt));
+    window.AdminHistory.backTo({ page: "product", art: editedArt });
 }
 byId("edit-product-back").addEventListener("click", cancel);
 byId("edit-product-cancel").addEventListener("click", cancel);

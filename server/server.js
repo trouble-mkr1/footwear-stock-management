@@ -765,7 +765,7 @@ app.get("/api/customer/products", async (req, res) => {
                             FILTER (WHERE s.size IS NOT NULL), ARRAY[]::integer[]) AS sizes
             FROM products p
             JOIN product_variant pv ON pv.art_number = p.art_number
-            LEFT JOIN stock s ON s.variant_id = pv.id
+            LEFT JOIN stock s ON s.variant_id = pv.id AND s.quantity > 0
             GROUP BY p.art_number, p.price, p.mrp, p.brand, pv.id, pv.colour, pv.image
             ORDER BY p.art_number, pv.colour
         `);
@@ -2478,7 +2478,8 @@ app.get("/api/orders/:id", async (req, res) => {
                 size,
                 quantity,
                 unit_price,
-                mrp
+                mrp,
+                product_generation_id
             FROM order_items
             WHERE order_id = $1
             ORDER BY id
@@ -2509,7 +2510,7 @@ app.get("/api/billing/orders/:id/pdf", async (req, res) => {
         );
         if (!result.rows.length) return res.status(404).json({ error: "Order not found." });
         const items = await pool.query(
-            `SELECT art_number, colour, size, quantity, unit_price, mrp
+            `SELECT art_number, colour, size, quantity, unit_price, mrp, product_generation_id
              FROM order_items WHERE order_id=$1 ORDER BY id`, [orderId]
         );
         const pdf = buildInvoicePdf({ ...result.rows[0], items: items.rows });

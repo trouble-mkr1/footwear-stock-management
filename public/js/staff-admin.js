@@ -177,7 +177,7 @@ call("GET", "/api/auth/session").then(session => {
     if (session.authenticated && session.role === "admin" && session.adminRole === "owner") {
         loggedInAs = session.username;
         button.classList.remove("hidden");
-        if (new URLSearchParams(window.location.search).get("page") === "staff") button.click();
+
     }
 }).catch(() => {});
 })();

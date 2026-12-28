@@ -114,49 +114,27 @@ function formatCurrency(amount) {
 }
 
 function renderInvoice(order) {
-    // An invoice must never silently turn a missing price into ₹0.
-    if (!Array.isArray(order.items) || order.items.length === 0) {
-        throw new Error("This order has no items. Invoice cannot be prepared.");
-    }
-
-    for (const item of order.items) {
-        if (item.unit_price === null || item.unit_price === undefined ||
-            item.unit_price === "" || !Number.isFinite(Number(item.unit_price)) ||
-            Number(item.unit_price) <= 0) {
-            throw new Error(
-                `Order #${order.id} has a missing/invalid unit price for art ${item.art_number}. Please correct the historical record before printing.`
-            );
-        }
-        if (!Number.isInteger(Number(item.quantity)) || Number(item.quantity) <= 0) {
-            throw new Error(`Order #${order.id} contains an invalid item quantity.`);
-        }
-    }
-
-    const rows = order.items.map(item => {
-        const mrp = item.mrp;
-        const price = Number(item.unit_price);
-        const quantity = Number(item.quantity);
-        const lineTotal = price * quantity;
-
-        return `
-            <tr>
-                <td>${escapeHTML(item.art_number)}</td>
-                <td>${escapeHTML(item.colour)}</td>
-                <td>${escapeHTML(String(item.size))}</td>
-                <td>${quantity}</td>
-                <td>${mrp != null && mrp !==""
-                    ? formatCurrency(Number(mrp))
-                    : "-"}</td>
-                <td>${formatCurrency(price)}</td>
-                <td>${formatCurrency(lineTotal)}</td>
-            </tr>
-        `;
-    }).join("");
-
-    const total = order.items.reduce((sum, item) => {
-        const price = Number(item.unit_price);
-        return sum + price * Number(item.quantity);
-    }, 0);
+    const grouped = InvoiceGroups.groupInvoiceItems(order.items);
+    const rows = grouped.rows.map(item => `
+        <tr>
+            <td>${escapeHTML(item.art_number)}</td>
+            <td>${escapeHTML(item.colour)}</td>
+            <td class="invoice-size-qty">
+                <div class="invoice-pairs">
+                    ${item.sizes.map(({ size, quantity }) => `
+                        <span class="invoice-pair" aria-label="Size ${size}, quantity ${quantity}">
+                            <span class="invoice-pair-size">${size}</span>
+                            <span class="invoice-pair-qty">${quantity}</span>
+                        </span>
+                    `).join("")}
+                </div>
+            </td>
+            <td>${item.mrpPaise == null ? "-" : formatCurrency(item.mrpPaise / 100)}</td>
+            <td>${formatCurrency(item.unitPaise / 100)}</td>
+            <td>${formatCurrency(item.amountPaise / 100)}</td>
+        </tr>
+    `).join("");
+    const total = grouped.totalPaise / 100;
 
     invoiceContainer.innerHTML = `
         <section class = "invoice">
@@ -171,8 +149,7 @@ function renderInvoice(order) {
                     <tr>
                         <th>Art No.</th>
                         <th>Colour</th>
-                        <th>Size</th>
-                        <th>Qty</th>
+                        <th>Size / Qty</th>
                         <th>MRP</th>
                         <th>Unit Price</th>
                         <th>Amount</th>

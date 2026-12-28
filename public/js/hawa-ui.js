@@ -94,8 +94,8 @@
         alert(message, { title = "Please check" } = {}) {
             return openDialog({ title, message, confirmText: "OK", showCancel: false });
         },
-        confirm(message, { title = "Confirm action", confirmText = "Confirm", destructive = false } = {}) {
-            return openDialog({ title, message, confirmText, destructive, showCancel: true });
+        confirm(message, { title = "Confirm action", confirmText = "Confirm", cancelText = "Cancel", destructive = false } = {}) {
+            return openDialog({ title, message, confirmText, cancelText, destructive, showCancel: true });
         }
     });
 })();

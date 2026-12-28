@@ -43,7 +43,8 @@ test("Customer popularity is non-sensitive and based on completed orders",()=>{
     const route=server.slice(server.indexOf('app.get("/api/customer/products"'),server.indexOf('function customerOrderStatus'));
     assert.match(route,/COUNT\(DISTINCT o\.id\) >= 3/);
     assert.match(route,/popular: popularArts\.has/);
-    assert.doesNotMatch(route,/row\.quantity|s\.quantity|available_quantity/);
+    assert.match(route, /s\.quantity > 0/);
+    assert.doesNotMatch(route.replace("AND s.quantity > 0", ""),/row\.quantity|s\.quantity|available_quantity/);
     const ui=read("public/js/customer.js");
     assert.match(ui,/product\.popular === true/);
     assert.match(ui,/Popular with shops/);

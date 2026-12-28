@@ -86,7 +86,10 @@ test("Camera and gallery use two direct photo controls; staff billing navigation
     assert.match(matrix,/processingImages.has\(card\)/);
     assert.match(read("public/billing.html"),/id="billing-staff-button"/);
     assert.match(read("public/js/billing-staff.js"),/session.adminRole === "owner"/);
-    assert.match(read("public/js/staff-admin.js"),/get\("page"\) === "staff"/);
+    const navigation = read("public/js/admin-deeplink.js");
+    assert.match(navigation, /get\("page"\)/);
+    assert.match(navigation, /route\.page === "staff"/);
+    assert.match(navigation, /session\.adminRole !== "owner"/);
 });
 test("Inventory announcements are additive, time-limited and private to customer catalogue", () => {
     const sql = read("database/migrations/008_customer_inventory_updates.sql");

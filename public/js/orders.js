@@ -6,6 +6,7 @@
 
 let allOrders = [];
 let editingOrderId = null;
+let reservedItems = [];
 
 const ordersButton = document.getElementById("orders-button");
 const ordersPage = document.getElementById("orders-page");
@@ -77,32 +78,81 @@ function fillOrderArtOptions(row) {
         choice.addEventListener("click",() => {
             art.value = String(product.art_number);
             fillOrderColours(row);
-            hideOrderArtSuggestions(row);
             art.focus({preventScroll:true});
+            hideOrderArtSuggestions(row);
         });
         list.appendChild(choice);
     }
 }
-function fillOrderSizes(row, preferred = "") {
-    const sizes = orderField("order-size",row);
-    const colour = orderField("order-colour",row).value;
-    const product = findOrderProduct(orderField("order-art-number",row).value);
-    const variant = product?.variants?.find(v => v.colour === colour);
-    sizes.replaceChildren(option("", "Select size"));
-    for (const stock of variant?.stock || []) sizes.appendChild(option(stock.size));
-    if (preferred && [...sizes.options].some(op => op.value === String(preferred))) sizes.value = String(preferred);
-    sizes.disabled = !variant;
+function itemKey(art, colour) {
+    return JSON.stringify([
+        String(art).trim().toLowerCase(),
+        String(colour).trim().toLowerCase()
+    ]);
 }
-function fillOrderColours(row, preferredColour = "", preferredSize = "") {
-    const colours = orderField("order-colour",row);
-    const product = findOrderProduct(orderField("order-art-number",row).value);
+
+function reservedFor(art, colour) {
+    const quantities = {};
+    for (const item of reservedItems) {
+        if (itemKey(item.art_number, item.colour) === itemKey(art, colour)) {
+            quantities[item.size] = (quantities[item.size] || 0) + Number(item.quantity);
+        }
+    }
+    return quantities;
+}
+
+function availableFor(product, variant, size) {
+    const stock = variant?.stock?.find(entry => Number(entry.size) === Number(size));
+    return Number(stock?.quantity || 0) + Number(reservedFor(product?.art_number, variant?.colour)[size] || 0);
+}
+
+function fillOrderSizes(row, values = {}) {
+    const colour = orderField("order-colour", row).value;
+    const product = findOrderProduct(orderField("order-art-number", row).value);
+    const variant = product?.variants?.find(v => v.colour === colour);
+    const grid = row.querySelector(".order-size-grid");
+    const photo = row.querySelector(".order-entry-photo");
+    const fallback = row.querySelector(".order-photo-fallback");
+    const image = variant?.image || (!variant && product?.variants?.[0]?.image);
+    photo.classList.add("hidden");
+    photo.removeAttribute("src");
+    fallback.classList.toggle("hidden", !product || Boolean(image));
+    if (image) {
+        photo.alt = `Art ${product.art_number} – ${variant?.colour || product.variants[0].colour}`;
+        photo.src = `/images/${encodeURIComponent(image)}`;
+        photo.classList.remove("hidden");
+    }
+    const reserved = reservedFor(product?.art_number, colour);
+    OrderSizeGrid.create(grid, OrderSizeGrid.adminSizes(variant, reserved), {
+        values,
+        maxForSize: size => availableFor(product, variant, size),
+        label: `Sizes for ${product?.art_number || ""} ${colour}`,
+        emptyText: !product ? "Select an art number first." :
+            !variant ? "Select a colour." : "No sizes currently available."
+    });
+}
+
+function fillOrderColours(row, preferredColour = "", values = {}) {
+    const colours = orderField("order-colour", row);
+    const product = findOrderProduct(orderField("order-art-number", row).value);
+    const previousArt = row.dataset.selectedArt;
+    if (product && previousArt === product.art_number && !preferredColour) return;
+    row.dataset.selectedArt = product?.art_number || "";
     colours.replaceChildren(option("", "Select colour"));
     for (const variant of product?.variants || []) colours.appendChild(option(variant.colour));
-    if (preferredColour && [...colours.options].some(op => op.value.toLowerCase() === String(preferredColour).toLowerCase())) {
-        colours.value = [...colours.options].find(op => op.value.toLowerCase() === String(preferredColour).toLowerCase()).value;
+    const preferred = [...colours.options].find(op =>
+        op.value.toLowerCase() === String(preferredColour).toLowerCase() && op.value
+    );
+    if (preferred) {
+        colours.value = preferred.value;
+    } else if (product?.variants?.length) {
+        const first = product.variants.find(variant =>
+            OrderSizeGrid.adminSizes(variant, reservedFor(product.art_number, variant.colour)).length
+        ) || product.variants[0];
+        colours.value = first.colour;
     }
     colours.disabled = !product;
-    fillOrderSizes(row,preferredSize);
+    fillOrderSizes(row, values);
 }
 function createOrderItemRow(item = null) {
     const row = document.createElement("div");
@@ -119,9 +169,19 @@ function createOrderItemRow(item = null) {
             <div class="order-art-suggestions" id="${id}" role="listbox" hidden></div>
         </div>
         <label>Colour<select class="order-colour" required><option value="">Select art number first</option></select></label>
-        <label>Size<select class="order-size" required><option value="">Select colour first</option></select></label>
-        <label>Quantity<input type="number" class="order-quantity" min="1" step="1" placeholder="Enter Quantity" required></label>
+        <div class="order-photo-panel">
+            <img class="order-entry-photo hidden" alt="Selected product">
+            <p class="order-photo-fallback size-grid-empty hidden">Photo unavailable</p>
+        </div>
+        <div class="order-size-panel">
+            <h4>Sizes / Quantities</h4>
+            <div class="order-size-grid"></div>
+        </div>
     `;
+    row.querySelector(".order-entry-photo").addEventListener("error", () => {
+        row.querySelector(".order-entry-photo").classList.add("hidden");
+        row.querySelector(".order-photo-fallback").classList.remove("hidden");
+    });
     const artInput = orderField("order-art-number",row);
     artInput.addEventListener("focus", () => {
         fillOrderArtOptions(row);
@@ -167,13 +227,15 @@ function updateOrderItemRows() {
 function populateOrderRow(row, item) {
     orderField("order-art-number", row).value = item.art_number ?? "";
     fillOrderArtOptions(row);
-    fillOrderColours(row, item.colour ?? "", item.size ?? "");
-    orderField("order-quantity", row).value = item.quantity ?? "";
+    fillOrderColours(row, item.colour ?? "", item.values || {});
 }
 
 
 function resetOrderForm() {
     orderForm.reset();
+    addOrderForm.dataset.orderId = "";
+    addOrderForm.dataset.draftReady = "false";
+    reservedItems = [];
     orderItemsContainer.replaceChildren(createOrderItemRow());
     updateOrderItemRows();
     editingOrderId = null;
@@ -372,12 +434,15 @@ async function loadOrderDetails(orderId) {
 
         card.append(heading, address, status, itemsHeading, list, orderActions(order, true));
         orderDetailsContainer.replaceChildren(card);
+        orderDetailsPage.dataset.orderId = String(order.id);
         hideAllMainSections();
         orderDetailsPage.classList.remove("hidden");
         updateActiveNav(ordersButton);
+        return true;
     } catch (error) {
         console.error("Order details failed:", error);
         HawaUI.alert(error.message, { title: "Unable to load order details" });
+        return false;
     }
 }
 
@@ -396,17 +461,31 @@ async function editOrder(orderId) {
         resetOrderForm();
         document.getElementById("order-company-name").value = order.company_name || "";
         document.getElementById("order-address").value = order.address || "";
-        orderItemsContainer.replaceChildren(...order.items.map(createOrderItemRow));
+        reservedItems = order.items;
+        const groups = new Map();
+        for (const item of order.items) {
+            const key = itemKey(item.art_number, item.colour);
+            if (!groups.has(key)) {
+                groups.set(key, { art_number: item.art_number, colour: item.colour, values: {} });
+            }
+            const values = groups.get(key).values;
+            values[item.size] = (values[item.size] || 0) + Number(item.quantity);
+        }
+        orderItemsContainer.replaceChildren(...[...groups.values()].map(createOrderItemRow));
         updateOrderItemRows();
         editingOrderId = order.id;
+        addOrderForm.dataset.orderId = String(order.id);
+        addOrderForm.dataset.draftReady = "true";
         orderFormTitle.textContent = `EDIT ORDER #${order.id}`;
         saveOrderButton.textContent = "UPDATE ORDER";
         hideAllMainSections();
         addOrderForm.classList.remove("hidden");
         updateActiveNav(ordersButton);
+        return true;
     } catch (error) {
         console.error("Edit order failed:", error);
         HawaUI.alert(error.message, { title: "Unable to edit order" });
+        return false;
     }
 }
 
@@ -454,19 +533,25 @@ ordersButton.addEventListener("click", () => {
 orderSearch.addEventListener("input", displayOrders);
 orderStatusFilter.addEventListener("change", displayOrders);
 
-addOrderButton.addEventListener("click", async () => {
-    try { await loadOrderCatalogue(); }
-    catch (error) { HawaUI.alert(error.message); return; }
+async function openNewOrder() {
+    try {
+        await loadOrderCatalogue();
+    } catch (error) {
+        HawaUI.alert(error.message);
+        return false;
+    }
     resetOrderForm();
+    addOrderForm.dataset.draftReady = "true";
     hideAllMainSections();
     addOrderForm.classList.remove("hidden");
     updateActiveNav(ordersButton);
-});
+    return true;
+}
+addOrderButton.addEventListener("click", openNewOrder);
 
 cancelOrder.addEventListener("click", () => {
     resetOrderForm();
-    openOrdersPage();
-    loadOrders();
+    window.AdminHistory.backTo({ page: "orders" });
 });
 
 addOrderItemButton.addEventListener("click", () => {
@@ -493,18 +578,44 @@ orderForm.addEventListener("submit", async event => {
     const companyName = document.getElementById("order-company-name").value.trim();
     const address = document.getElementById("order-address").value.trim();
     const rows = [...orderItemsContainer.querySelectorAll(".order-item")];
-    const items = rows.map(row => ({
-        art_number: orderField("order-art-number", row).value.trim(),
-        colour: orderField("order-colour", row).value.trim(),
-        size: Number(orderField("order-size", row).value),
-        quantity: Number(orderField("order-quantity", row).value)
-    }));
+    const items = [];
+    const combined = new Map();
 
-    if (!companyName || !address || items.length === 0 || items.some(item =>
-        !findOrderProduct(item.art_number) || !item.colour || !Number.isInteger(item.size) || item.size <= 0 ||
-        !Number.isInteger(item.quantity) || item.quantity <= 0
-    )) {
-        HawaUI.toast("Fill in company, address, and valid art number, colour, size and quantity for every item.", "warning");
+    try {
+        if (!companyName || !address || !rows.length) {
+            throw new Error("Enter company name, address and at least one order item.");
+        }
+
+        for (const row of rows) {
+            const product = findOrderProduct(orderField("order-art-number", row).value);
+            const colour = orderField("order-colour", row).value;
+            const variant = product?.variants?.find(v => v.colour === colour);
+            if (!product || !variant) {
+                throw new Error("Select a valid art number and colour for every item.");
+            }
+            const quantities = OrderSizeGrid.read(
+                row.querySelector(".order-size-grid"),
+                size => availableFor(product, variant, size)
+            );
+            if (!quantities.length) {
+                throw new Error(`Enter a quantity for ${product.art_number} – ${colour}, or remove that item.`);
+            }
+            for (const { size, quantity } of quantities) {
+                const key = JSON.stringify([itemKey(product.art_number, colour), size]);
+                const previous = combined.get(key) || 0;
+                if (previous + quantity > availableFor(product, variant, size)) {
+                    throw new Error(`Insufficient stock for ${product.art_number} – ${colour}, size ${size}.`);
+                }
+                combined.set(key, previous + quantity);
+                const existing = items.find(item =>
+                    itemKey(item.art_number, item.colour) === itemKey(product.art_number, colour) && item.size === size
+                );
+                if (existing) existing.quantity += quantity;
+                else items.push({ art_number: product.art_number, colour, size, quantity });
+            }
+        }
+    } catch (error) {
+        HawaUI.toast(error.message, "warning");
         return;
     }
 
@@ -534,15 +645,11 @@ orderForm.addEventListener("submit", async event => {
 });
 
 backToOrders.addEventListener("click", () => {
-    openOrdersPage();
-    loadOrders();
+    window.AdminHistory.backTo({ page: "orders" });
 });
 
-// Initial orders retrieval and navigation from billing links.
+// The history router restores views, including asynchronous order details.
+window.AdminOrderViews = { loadOrderDetails, editOrder, openNewOrder };
 loadOrders();
-const requestedAdminPage = new URLSearchParams(window.location.search).get("page");
-if (requestedAdminPage === "orders") ordersButton.click();
-else if (requestedAdminPage === "products") productButton.click();
-else if (requestedAdminPage === "dashboard") dashboardButton.click();
 
 })();

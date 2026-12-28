@@ -43,7 +43,8 @@ test("Customer catalogue responds without quantity fields", () => {
     const stop = src.indexOf('function customerOrderStatus', start);
     const route = src.slice(start, stop);
     assert.ok(start >= 0 && stop > start);
-    assert.doesNotMatch(route, /s\.quantity|row\.quantity|quantity:\s*row\./);
+    assert.match(route, /s\.quantity > 0/);
+    assert.doesNotMatch(route.replace("AND s.quantity > 0", ""), /s\.quantity|row\.quantity|quantity:\s*row\./);
     assert.match(route, /sizes:\s*row\.sizes/);
 });
 test("Additive migration keeps old orders and has customer ownership", () => {

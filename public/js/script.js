@@ -342,6 +342,7 @@ function showProductDetails(product) {
     document.getElementById("admin-brand-filters").classList.add("hidden");
     productsContainer.classList.add('hidden');
     productDetails.classList.remove('hidden');
+    productDetails.dataset.artNumber = product.art_number;
     document.getElementById('details-art-number').textContent = `Art No: ${product.art_number}`;
     document.getElementById('edit-product-button').dataset.artNumber = product.art_number;
     document.getElementById('delete-product-button').dataset.artNumber = product.art_number;
@@ -368,6 +369,7 @@ function showProductDetails(product) {
         colourButtons.appendChild(button);
         if (index === 0) showVariant(variant);
     });
+    window.AdminHistory?.recordVisible();
 }
 
 //fetching variant details 
@@ -405,12 +407,8 @@ function showVariant(selectedVariant, allVariants) {
 }
 
 //Back button functionality
-document.getElementById("back-button").addEventListener("click",()=>{
-    const productsContainer=document.getElementById("products-container");
-    const productDetails=document.getElementById("product-details");
-    productDetails.classList.add("hidden");
-    productsContainer.classList.remove("hidden");
-    document.getElementById("admin-brand-filters").classList.remove("hidden");
+document.getElementById("back-button").addEventListener("click", () => {
+    window.AdminHistory.backTo({ page: "products" });
 });
 
 //search bar functionality
@@ -464,6 +462,7 @@ function updateActiveNav(activeButton) {
     });
 
     activeButton.classList.add("active");
+    window.AdminHistory?.recordVisible();
 }
 
 // Dashboard navigation

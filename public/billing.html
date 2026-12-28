@@ -47,12 +47,43 @@
 
         .invoice-table th, .invoice-table td {
             border: 1px solid #ddd;
-            padding: 10px;
+            padding: 8px;
             text-align: left;
         }
 
         .invoice-table th {
             background: #f2f2f2;
+        }
+
+        .invoice-size-qty {
+            min-width: 110px;
+        }
+
+        .invoice-pairs {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-start;
+            gap: 4px;
+        }
+
+        .invoice-pair {
+            display: inline-flex;
+            flex-direction: column;
+            text-align: center;
+            min-width: 26px;
+            white-space: nowrap;
+            break-inside: avoid;
+            line-height: 1.25;
+        }
+
+        .invoice-pair-size {
+            border-bottom: 1px solid #828c99;
+            padding: 0 3px 2px;
+            font-weight: 650;
+        }
+
+        .invoice-pair-qty {
+            padding: 2px 3px 0;
         }
 
         .invoice-total {
@@ -89,28 +120,54 @@
         }
 
         @media print {
-            body * {
-                visibility: hidden;
+            @page {
+                size: A4;
+                margin: 12mm;
             }
 
-            #invoice-container, #invoice-container * {
-                visibility: visible;
+            html, body, .app-container, .main-content, .billing-content,
+            #invoice-container, .invoice {
+                display: block !important;
+                position: static !important;
+                width: auto !important;
+                height: auto !important;
+                max-height: none !important;
+                max-width: none !important;
+                min-height: 0 !important;
+                overflow: visible !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                border: 0 !important;
+                box-shadow: none !important;
+                background: white !important;
+                color: #222 !important;
             }
 
-            #invoice-container {
-                position: absolute;
-                left: 0;
-                top: 0;
-                width: 100%;
-            }
-
-            .invoice {
-                border: none;
-                padding: 0;
+            .topbar, .sidebar, .main-content > .page-header,
+            .billing-controls, .billing-actions, .hawa-toast, .hawa-dialog {
+                display: none !important;
             }
 
             .invoice-table {
-                font-size: 12px;
+                font-size: 11px;
+                margin-top: 16px;
+            }
+
+            .invoice-table th, .invoice-table td {
+                padding: 5px;
+                overflow-wrap: anywhere;
+            }
+
+            .invoice-table thead {
+                display: table-header-group;
+            }
+
+            .invoice-table tr {
+                break-inside: avoid;
+            }
+
+            .invoice-total {
+                break-inside: avoid;
             }
         }
 
@@ -203,6 +260,7 @@
 
     <script src="/js/hawa-ui.js"></script>
     <script src = "/js/auth.js"></script>
+    <script src="/js/invoice-groups.js"></script>
     <script src = "/js/billing.js"></script>
     <script src="/js/billing-staff.js"></script>
 

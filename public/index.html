@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="/css/product-edit.css">
     <link rel="stylesheet" href="/css/client-updates.css">
     <link rel="stylesheet" href="/css/staff-admin.css">
+    <link rel="stylesheet" href="/css/order-size-grid.css">
 </head>
 
 <body>
@@ -370,28 +371,9 @@
         <label for="order-company-name">Company Name</label>
         <input type="text" id="order-company-name" placeholder="Enter Company Name" required>
         <h3 class="order-items-heading">Order Items</h3>
-        <div id="order-items-container">
-            <div class="order-item">
-                <div class="order-item-header">
-                    <strong class="order-item-title">Item 1</strong>
-                    <button type="button" class="remove-order-item secondary-action">Remove Item</button>
-                </div>
-                <label>Art No
-                    <input type="text" class="order-art-number" placeholder="Enter Art Number" required>
-                </label>
-                <label>Colour
-                    <select class="order-colour" required><option value="">Select art number first</option></select>
-                </label>
-                <label>Size
-                    <select class="order-size" required><option value="">Select colour first</option></select>
-                </label>
-                <label>Quantity
-                    <input type="number" class="order-quantity" min="1" step="1" placeholder="Enter Quantity" required>
-                </label>
-            </div>
-        </div>
+        <div id="order-items-container"></div>
         <p id="order-items-empty" class="order-items-empty hidden" role="status">No items added. Use the button below to add an item.</p>
-        <button type="button" id="add-order-item" class="secondary-action">+ Add Another Item</button>
+        <button type="button" id="add-order-item" class="secondary-action">+ Add Another Item / Colour</button>
         <label for="order-address">Address</label>
         <textarea id="order-address" placeholder="Enter Address" required></textarea>
         <div class="order-form-actions">
@@ -444,15 +426,17 @@
     </div>
 
     <script src = "/js/hawa-ui.js"></script>
+    <script src="/js/app-navigation.js"></script>
     <script src = "/js/auth.js"></script>
     <script src = "/js/script.js"></script>
     <script src = "/js/inventory-matrix.js"></script>
     <script src="/js/product-edit.js"></script>
+    <script src="/js/order-size-grid.js"></script>
     <script src = "/js/orders.js"></script>
     <script src="/js/analytics.js"></script>
     <script src="/js/customers-admin.js"></script>
-    <script src="/js/admin-deeplink.js"></script>
     <script src="/js/staff-admin.js"></script>
+    <script src="/js/admin-deeplink.js"></script>
 
 </body>
 

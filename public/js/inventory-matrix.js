@@ -172,6 +172,8 @@
 
     function open(nextMode) {
         mode = nextMode;
+        area.dataset.mode = mode;
+        area.dataset.draftReady = "true";
         tags = []; renderTags();
         form.reset(); colours.replaceChildren();
         const isProduct = mode === 'product';
@@ -197,8 +199,12 @@
 
     addStockButton.addEventListener('click', () => open('stock'));
     addNewProductButton.addEventListener('click', () => open('product'));
-    el('matrix-back').addEventListener('click', returnToProductsPage);
-    el('matrix-cancel').addEventListener('click', returnToProductsPage);
+    function cancelMatrix() {
+        area.dataset.draftReady = "false";
+        window.AdminHistory.backTo({ page: "products" });
+    }
+    el('matrix-back').addEventListener('click', cancelMatrix);
+    el('matrix-cancel').addEventListener('click', cancelMatrix);
     addColour.addEventListener('click', addColourCard);
     el('matrix-add-tag').addEventListener('click', commitTags);
     tagInput.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); commitTags(); } });
@@ -343,6 +349,7 @@
             HawaUI.toast(result.message);
             await refreshProducts();
             await loadDashboard();
+            area.dataset.draftReady = "false";
             returnToProductsPage();
         } catch (error) { HawaUI.alert(error.message, { title: 'Inventory not saved' }); }
         finally { busy = false; save.disabled = false; }
